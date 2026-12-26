@@ -27,51 +27,109 @@ public class BookingProcessor(
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
 
-        await using var transaction = db.Database.IsRelational()
-            ? await db.Database.BeginTransactionAsync(cancellationToken)
-            : null;
-
-        try
+        var strategy = db.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
         {
-            var alreadyProcessed = await db.ProcessedMessages
-                .AsNoTracking()
-                .AnyAsync(p => p.MessageId == message.MessageId, cancellationToken);
+            db.ChangeTracker.Clear();
 
-            if (alreadyProcessed)
+            await using var transaction = db.Database.IsRelational()
+                ? await db.Database.BeginTransactionAsync(cancellationToken)
+                : null;
+
+            try
             {
-                if (transaction is not null)
+                var alreadyProcessed = await db.ProcessedMessages
+                    .AsNoTracking()
+                    .AnyAsync(p => p.MessageId == message.MessageId, cancellationToken);
+
+                if (alreadyProcessed)
                 {
-                    await transaction.RollbackAsync(cancellationToken);
+                    if (transaction is not null)
+                    {
+                        await transaction.RollbackAsync(cancellationToken);
+                    }
+
+                    logger.LogInformation(
+                        "Skipping duplicate MessageId {MessageId} for Booking {BookingId} (CorrelationId: {CorrelationId}).",
+                        message.MessageId, message.BookingId, message.CorrelationId);
+
+                    return BookingProcessOutcome.DuplicateSkipped;
                 }
 
-                logger.LogInformation(
-                    "Skipping duplicate MessageId {MessageId} for Booking {BookingId} (CorrelationId: {CorrelationId}).",
-                    message.MessageId, message.BookingId, message.CorrelationId);
+                var booking = await db.Bookings
+                    .FirstOrDefaultAsync(b => b.Id == message.BookingId, cancellationToken);
 
-                return BookingProcessOutcome.DuplicateSkipped;
-            }
-
-            var booking = await db.Bookings
-                .FirstOrDefaultAsync(b => b.Id == message.BookingId, cancellationToken);
-
-            if (booking is null)
-            {
-                if (transaction is not null)
+                if (booking is null)
                 {
-                    await transaction.RollbackAsync(cancellationToken);
+                    if (transaction is not null)
+                    {
+                        await transaction.RollbackAsync(cancellationToken);
+                    }
+
+                    logger.LogWarning(
+                        "Booking {BookingId} not found for MessageId {MessageId} (CorrelationId: {CorrelationId}).",
+                        message.BookingId, message.MessageId, message.CorrelationId);
+
+                    return BookingProcessOutcome.BookingNotFound;
                 }
 
-                logger.LogWarning(
-                    "Booking {BookingId} not found for MessageId {MessageId} (CorrelationId: {CorrelationId}).",
-                    message.BookingId, message.MessageId, message.CorrelationId);
+                var now = DateTimeOffset.UtcNow;
 
-                return BookingProcessOutcome.BookingNotFound;
-            }
+                if (booking.Status != BookingStatus.Pending)
+                {
+                    await db.ProcessedMessages.AddAsync(new ProcessedMessage
+                    {
+                        MessageId = message.MessageId,
+                        ConsumerName = ConsumerName,
+                        ProcessedAt = now
+                    }, cancellationToken);
 
-            var now = DateTimeOffset.UtcNow;
+                    await db.SaveChangesAsync(cancellationToken);
+                    if (transaction is not null)
+                    {
+                        await transaction.CommitAsync(cancellationToken);
+                    }
 
-            if (booking.Status != BookingStatus.Pending)
-            {
+                    logger.LogInformation(
+                        "Booking {BookingId} is already in status {Status}; marked MessageId {MessageId} processed (CorrelationId: {CorrelationId}).",
+                        booking.Id, booking.Status, message.MessageId, message.CorrelationId);
+
+                    return BookingProcessOutcome.AlreadyProcessed;
+                }
+
+                BookingProcessOutcome outcome;
+
+                if (message.Quantity <= 0)
+                {
+                    booking.Status = BookingStatus.Rejected;
+                    booking.RejectionReason = "Số lượng vé yêu cầu không hợp lệ.";
+                    booking.ProcessedAt = now;
+                    outcome = BookingProcessOutcome.Rejected;
+                }
+                else
+                {
+                    var affectedRows = await db.Events
+                        .Where(e => e.Id == message.EventId && e.AvailableTickets >= message.Quantity)
+                        .ExecuteUpdateAsync(setters => setters.SetProperty(
+                            e => e.AvailableTickets,
+                            e => e.AvailableTickets - message.Quantity), cancellationToken);
+
+                    if (affectedRows > 0)
+                    {
+                        booking.Status = BookingStatus.Confirmed;
+                        booking.RejectionReason = null;
+                        booking.ProcessedAt = now;
+                        outcome = BookingProcessOutcome.Confirmed;
+                    }
+                    else
+                    {
+                        booking.Status = BookingStatus.Rejected;
+                        booking.RejectionReason = $"Không đủ vé khả dụng cho sự kiện (yêu cầu {message.Quantity} vé).";
+                        booking.ProcessedAt = now;
+                        outcome = BookingProcessOutcome.Rejected;
+                    }
+                }
+
                 await db.ProcessedMessages.AddAsync(new ProcessedMessage
                 {
                     MessageId = message.MessageId,
@@ -86,77 +144,25 @@ public class BookingProcessor(
                 }
 
                 logger.LogInformation(
-                    "Booking {BookingId} is already in status {Status}; marked MessageId {MessageId} processed (CorrelationId: {CorrelationId}).",
-                    booking.Id, booking.Status, message.MessageId, message.CorrelationId);
+                    "Processed Booking {BookingId} ({Quantity} ticket(s)) -> {Outcome} (CorrelationId: {CorrelationId}).",
+                    booking.Id, message.Quantity, outcome, message.CorrelationId);
 
-                return BookingProcessOutcome.AlreadyProcessed;
+                return outcome;
             }
-
-            BookingProcessOutcome outcome;
-
-            if (message.Quantity <= 0)
+            catch (DbUpdateException ex) when (IsPrimaryKeyViolation(ex))
             {
-                booking.Status = BookingStatus.Rejected;
-                booking.RejectionReason = "Số lượng vé yêu cầu không hợp lệ.";
-                booking.ProcessedAt = now;
-                outcome = BookingProcessOutcome.Rejected;
-            }
-            else
-            {
-                var affectedRows = await db.Events
-                    .Where(e => e.Id == message.EventId && e.AvailableTickets >= message.Quantity)
-                    .ExecuteUpdateAsync(setters => setters.SetProperty(
-                        e => e.AvailableTickets,
-                        e => e.AvailableTickets - message.Quantity), cancellationToken);
-
-                if (affectedRows > 0)
+                if (transaction is not null)
                 {
-                    booking.Status = BookingStatus.Confirmed;
-                    booking.RejectionReason = null;
-                    booking.ProcessedAt = now;
-                    outcome = BookingProcessOutcome.Confirmed;
+                    await transaction.RollbackAsync(cancellationToken);
                 }
-                else
-                {
-                    booking.Status = BookingStatus.Rejected;
-                    booking.RejectionReason = $"Không đủ vé khả dụng cho sự kiện (yêu cầu {message.Quantity} vé).";
-                    booking.ProcessedAt = now;
-                    outcome = BookingProcessOutcome.Rejected;
-                }
+
+                logger.LogInformation(
+                    "Concurrent duplicate MessageId {MessageId} rolled back safely (CorrelationId: {CorrelationId}).",
+                    message.MessageId, message.CorrelationId);
+
+                return BookingProcessOutcome.DuplicateSkipped;
             }
-
-            await db.ProcessedMessages.AddAsync(new ProcessedMessage
-            {
-                MessageId = message.MessageId,
-                ConsumerName = ConsumerName,
-                ProcessedAt = now
-            }, cancellationToken);
-
-            await db.SaveChangesAsync(cancellationToken);
-            if (transaction is not null)
-            {
-                await transaction.CommitAsync(cancellationToken);
-            }
-
-            logger.LogInformation(
-                "Processed Booking {BookingId} ({Quantity} ticket(s)) -> {Outcome} (CorrelationId: {CorrelationId}).",
-                booking.Id, message.Quantity, outcome, message.CorrelationId);
-
-            return outcome;
-        }
-        catch (DbUpdateException ex) when (IsPrimaryKeyViolation(ex))
-        {
-            if (transaction is not null)
-            {
-                await transaction.RollbackAsync(cancellationToken);
-            }
-
-            logger.LogInformation(
-                "Concurrent duplicate MessageId {MessageId} rolled back safely (CorrelationId: {CorrelationId}).",
-                message.MessageId, message.CorrelationId);
-
-            return BookingProcessOutcome.DuplicateSkipped;
-        }
+        });
     }
 
     private static bool IsPrimaryKeyViolation(DbUpdateException ex)

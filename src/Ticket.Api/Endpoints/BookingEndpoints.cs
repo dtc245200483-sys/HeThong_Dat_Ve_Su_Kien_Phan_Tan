@@ -170,50 +170,119 @@ public static class BookingEndpoints
             CancellationToken ct) =>
         {
             var logger = loggerFactory.CreateLogger("Ticket.Api.Bookings");
+            var strategy = db.Database.CreateExecutionStrategy();
 
-            await using var transaction = db.Database.IsRelational()
-                ? await db.Database.BeginTransactionAsync(ct)
-                : null;
+            var outcome = await strategy.ExecuteAsync(async () =>
+            {
+                db.ChangeTracker.Clear();
 
-            var booking = await db.Bookings
-                .Include(b => b.Event)
-                .Include(b => b.User)
-                .FirstOrDefaultAsync(b => b.Id == id, ct);
+                await using var transaction = db.Database.IsRelational()
+                    ? await db.Database.BeginTransactionAsync(ct)
+                    : null;
 
-            if (booking is null)
+                if (db.Database.IsRelational())
+                {
+                    var now = DateTimeOffset.UtcNow;
+                    var updatedRows = await db.Bookings
+                        .Where(b => b.Id == id && b.Status == BookingStatus.Confirmed)
+                        .ExecuteUpdateAsync(setters => setters
+                            .SetProperty(b => b.Status, BookingStatus.Cancelled)
+                            .SetProperty(b => b.CancelledAt, now), ct);
+
+                    if (updatedRows == 0)
+                    {
+                        var existingStatus = await db.Bookings
+                            .AsNoTracking()
+                            .Where(b => b.Id == id)
+                            .Select(b => (BookingStatus?)b.Status)
+                            .FirstOrDefaultAsync(ct);
+
+                        if (transaction is not null)
+                        {
+                            await transaction.RollbackAsync(ct);
+                        }
+
+                        return existingStatus is null
+                            ? CancelResult.NotFound()
+                            : CancelResult.Conflict(existingStatus.Value);
+                    }
+
+                    var cancelledInfo = await db.Bookings
+                        .AsNoTracking()
+                        .Where(b => b.Id == id)
+                        .Select(b => new { b.EventId, b.Quantity })
+                        .FirstAsync(ct);
+
+                    await db.Events
+                        .Where(e => e.Id == cancelledInfo.EventId)
+                        .ExecuteUpdateAsync(setters => setters.SetProperty(
+                            e => e.AvailableTickets,
+                            e => e.AvailableTickets + cancelledInfo.Quantity > e.TotalTickets
+                                ? e.TotalTickets
+                                : e.AvailableTickets + cancelledInfo.Quantity), ct);
+
+                    if (transaction is not null)
+                    {
+                        await transaction.CommitAsync(ct);
+                    }
+
+                    var refreshed = await db.Bookings
+                        .AsNoTracking()
+                        .Include(b => b.Event)
+                        .Include(b => b.User)
+                        .FirstAsync(b => b.Id == id, ct);
+
+                    return CancelResult.Success(refreshed);
+                }
+
+                var booking = await db.Bookings
+                    .Include(b => b.Event)
+                    .Include(b => b.User)
+                    .FirstOrDefaultAsync(b => b.Id == id, ct);
+
+                if (booking is null)
+                {
+                    return CancelResult.NotFound();
+                }
+
+                if (booking.Status != BookingStatus.Confirmed)
+                {
+                    return CancelResult.Conflict(booking.Status);
+                }
+
+                booking.Status = BookingStatus.Cancelled;
+                booking.CancelledAt = DateTimeOffset.UtcNow;
+
+                if (booking.Event is not null)
+                {
+                    booking.Event.AvailableTickets = Math.Min(
+                        booking.Event.TotalTickets,
+                        booking.Event.AvailableTickets + booking.Quantity);
+                }
+
+                await db.SaveChangesAsync(ct);
+                return CancelResult.Success(booking);
+            });
+
+            if (outcome.IsNotFound)
             {
                 return Results.NotFound(new { error = $"Không tìm thấy yêu cầu đặt vé với ID '{id}'." });
             }
 
-            if (booking.Status != BookingStatus.Confirmed)
+            if (outcome.ConflictStatus is { } status)
             {
                 return Results.Conflict(new
                 {
-                    error = $"Chỉ có thể hủy vé khi trạng thái là Confirmed (hiện tại: {booking.Status})."
+                    error = $"Chỉ có thể hủy vé khi trạng thái là Confirmed (hiện tại: {status})."
                 });
             }
 
-            booking.Status = BookingStatus.Cancelled;
-            booking.CancelledAt = DateTimeOffset.UtcNow;
-
-            if (booking.Event is not null)
-            {
-                booking.Event.AvailableTickets = Math.Min(
-                    booking.Event.TotalTickets,
-                    booking.Event.AvailableTickets + booking.Quantity);
-            }
-
-            await db.SaveChangesAsync(ct);
-            if (transaction is not null)
-            {
-                await transaction.CommitAsync(ct);
-            }
-
+            var cancelledBooking = outcome.Booking!;
             logger.LogInformation(
                 "Booking {BookingId} cancelled; restored {Quantity} ticket(s) for Event {EventId} (CorrelationId: {CorrelationId})",
-                booking.Id, booking.Quantity, booking.EventId, booking.CorrelationId);
+                cancelledBooking.Id, cancelledBooking.Quantity, cancelledBooking.EventId, cancelledBooking.CorrelationId);
 
-            return Results.Ok(booking.ToDetailDto());
+            return Results.Ok(cancelledBooking.ToDetailDto());
         })
         .WithName("CancelBooking")
         .WithSummary("Hủy vé đã xác nhận và hoàn trả số vé còn lại (Confirmed -> Cancelled)")
@@ -222,6 +291,13 @@ public static class BookingEndpoints
         .Produces(StatusCodes.Status409Conflict);
 
         return app;
+    }
+
+    private sealed record CancelResult(bool IsNotFound, BookingStatus? ConflictStatus, Booking? Booking)
+    {
+        public static CancelResult NotFound() => new(true, null, null);
+        public static CancelResult Conflict(BookingStatus status) => new(false, status, null);
+        public static CancelResult Success(Booking booking) => new(false, null, booking);
     }
 
     private static bool IsUniqueConstraintViolation(DbUpdateException ex)

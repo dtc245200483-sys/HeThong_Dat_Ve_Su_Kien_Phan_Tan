@@ -6,6 +6,7 @@ using Ticket.Shared.DTOs;
 using Ticket.Shared.Entities;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -166,6 +167,77 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
     {
         var response = await _client.GetAsync("/health");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task CancelBooking_AllowsOnlyOneSuccess_WhenCalledConcurrentlyOnRelationalDb()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"ticket_cancel_race_{Guid.NewGuid():N}.db");
+        var connString = $"Data Source={dbPath};Default Timeout=5";
+
+        try
+        {
+            await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Testing");
+                builder.ConfigureServices(services =>
+                {
+                    services.RemoveAll<DbContextOptions<TicketingDbContext>>();
+                    services.RemoveAll<IDbContextOptionsConfiguration<TicketingDbContext>>();
+                    services.RemoveAll<TicketingDbContext>();
+
+                    services.AddDbContext<TicketingDbContext>(options =>
+                        options.UseSqlite(connString));
+                });
+            });
+
+            var bookingId = Guid.NewGuid();
+            var eventId = Guid.Parse("22222222-2222-2222-2222-222222222202");
+
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+                await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
+
+                var ev = await db.Events.FirstAsync(e => e.Id == eventId);
+                ev.AvailableTickets -= 4;
+
+                db.Bookings.Add(new Booking
+                {
+                    Id = bookingId,
+                    EventId = eventId,
+                    UserId = SampleUserId,
+                    Quantity = 4,
+                    Status = BookingStatus.Confirmed,
+                    CorrelationId = "cancel-race",
+                    RequestedAt = DateTimeOffset.UtcNow.AddMinutes(-2),
+                    ProcessedAt = DateTimeOffset.UtcNow.AddMinutes(-1)
+                });
+                await db.SaveChangesAsync();
+            }
+
+            using var client1 = factory.CreateClient();
+            using var client2 = factory.CreateClient();
+
+            var responses = await Task.WhenAll(
+                client1.PostAsync($"/bookings/{bookingId}/cancel", null),
+                client2.PostAsync($"/bookings/{bookingId}/cancel", null));
+
+            Assert.Single(responses, r => r.StatusCode == HttpStatusCode.OK);
+            Assert.Single(responses, r => r.StatusCode == HttpStatusCode.Conflict);
+
+            var updatedEvent = await client1.GetFromJsonAsync<EventDetailDto>($"/events/{eventId}");
+            Assert.NotNull(updatedEvent);
+            Assert.Equal(updatedEvent.TotalTickets, updatedEvent.AvailableTickets);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(dbPath))
+            {
+                File.Delete(dbPath);
+            }
+        }
     }
 }
 

@@ -1,13 +1,25 @@
-using Ticket.Shared.Entities;
+using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Ticket.Shared.Entities;
 
 namespace Ticket.Shared.Data;
 
 public static class DatabaseSeeder
 {
+    private const string InitialMigrationId = "20261226021621_InitialCreate";
+    private const string EfProductVersion = "10.0.0";
+
     public static async Task SeedAsync(TicketingDbContext db, CancellationToken cancellationToken = default)
     {
-        await db.Database.EnsureCreatedAsync(cancellationToken);
+        if (db.Database.IsSqlServer())
+        {
+            await BaselineLegacySchemaIfNeededAsync(db, cancellationToken);
+            await db.Database.MigrateAsync(cancellationToken);
+        }
+        else
+        {
+            await db.Database.EnsureCreatedAsync(cancellationToken);
+        }
 
         if (!await db.Users.AnyAsync(cancellationToken))
         {
@@ -111,5 +123,54 @@ public static class DatabaseSeeder
         }
 
         await db.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// If the database schema was previously created with EnsureCreatedAsync, record InitialCreate
+    /// in __EFMigrationsHistory so MigrateAsync does not fail trying to recreate existing tables.
+    /// </summary>
+    private static async Task BaselineLegacySchemaIfNeededAsync(TicketingDbContext db, CancellationToken cancellationToken)
+    {
+        if (!await db.Database.CanConnectAsync(cancellationToken))
+        {
+            return;
+        }
+
+        var strategy = db.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
+        {
+            var connection = db.Database.GetDbConnection();
+            var openedHere = connection.State != ConnectionState.Open;
+            if (openedHere)
+            {
+                await connection.OpenAsync(cancellationToken);
+            }
+
+            try
+            {
+                await using var cmd = connection.CreateCommand();
+                cmd.CommandText = $"""
+                    IF OBJECT_ID(N'[__EFMigrationsHistory]', N'U') IS NULL
+                       AND OBJECT_ID(N'[Events]', N'U') IS NOT NULL
+                    BEGIN
+                        CREATE TABLE [__EFMigrationsHistory] (
+                            [MigrationId] nvarchar(150) NOT NULL,
+                            [ProductVersion] nvarchar(32) NOT NULL,
+                            CONSTRAINT [PK___EFMigrationsHistory] PRIMARY KEY ([MigrationId])
+                        );
+                        INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+                        VALUES (N'{InitialMigrationId}', N'{EfProductVersion}');
+                    END
+                    """;
+                await cmd.ExecuteNonQueryAsync(cancellationToken);
+            }
+            finally
+            {
+                if (openedHere)
+                {
+                    await connection.CloseAsync();
+                }
+            }
+        });
     }
 }
