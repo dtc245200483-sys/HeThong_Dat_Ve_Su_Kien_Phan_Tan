@@ -55,6 +55,15 @@ services:
       RabbitMq__Port: 5672
       RabbitMq__UserName: ${RABBITMQ_USER}
       RabbitMq__Password: ${RABBITMQ_PASS}
+      Jwt__Key: ${JWT_SIGNING_KEY}
+      Jwt__Issuer: Ticket.Api
+      Jwt__Audience: Ticket.Client
+      Seed__DemoPassword: ${SEED_DEMO_PASSWORD}
+      Seed__AdminPassword: ${SEED_ADMIN_PASSWORD}
+      Auth__ExposeDemoResetToken: ${AUTH_EXPOSE_DEMO_RESET_TOKEN:-false}
+      Cors__AllowedOrigins__0: http://localhost:${CLIENT_PORT:-5226}
+      Cors__AllowedOrigins__1: http://127.0.0.1:${CLIENT_PORT:-5226}
+      Cors__AllowedOrigins__2: http://ticket-client:8080
       Swagger__Enabled: "true"
     ports:
       - "${API_PORT:-5000}:8080"
@@ -75,6 +84,8 @@ services:
       sqlserver:
         condition: service_healthy
       rabbitmq:
+        condition: service_healthy
+      ticket-api:
         condition: service_healthy
     environment:
       DOTNET_ENVIRONMENT: Production
@@ -105,6 +116,8 @@ services:
       sqlserver:
         condition: service_healthy
       rabbitmq:
+        condition: service_healthy
+      ticket-api:
         condition: service_healthy
     environment:
       DOTNET_ENVIRONMENT: Production
@@ -137,6 +150,9 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       TicketApi__BaseUrl: http://ticket-api:8080
       TicketApi__PublicBaseUrl: http://localhost:${API_PORT:-5000}
+      Seed__DemoPassword: ${SEED_DEMO_PASSWORD}
+      Seed__AdminPassword: ${SEED_ADMIN_PASSWORD}
+      Auth__ShowDemoCredentials: ${AUTH_SHOW_DEMO_CREDENTIALS:-false}
     ports:
       - "${CLIENT_PORT:-5226}:8080"
     healthcheck:

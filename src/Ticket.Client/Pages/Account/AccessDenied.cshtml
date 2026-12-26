@@ -1,0 +1,31 @@
+@page
+@model Ticket.Client.Pages.Account.AccessDeniedModel
+@{
+    ViewData["Title"] = "Không có quyền truy cập";
+}
+
+<section class="et-page-header">
+    <div class="container">
+        <h1 class="et-page-title mb-1">Không có quyền truy cập</h1>
+        <p class="et-page-sub mb-0">Tài khoản hiện tại không đủ quyền thực hiện chức năng này.</p>
+    </div>
+</section>
+
+<div class="container py-5">
+    <div class="et-surface p-4 p-md-5 text-center mx-auto" style="max-width: 560px;">
+        <div class="et-empty-icon mx-auto mb-3 text-danger">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10" />
+                <path d="m4.9 4.9 14.2 14.2" />
+            </svg>
+        </div>
+        <h2 class="h5 fw-bold mb-2">Truy cập bị từ chối (403)</h2>
+        <p class="text-secondary mb-4">
+            Khu vực Quản trị và Giám sát hệ thống phân tán chỉ dành riêng cho tài khoản có vai trò <strong>Admin</strong>.
+        </p>
+        <div class="d-flex flex-wrap justify-content-center gap-2">
+            <a class="btn btn-primary px-4" asp-page="/Index">Về trang chủ</a>
+            <a class="btn btn-outline-secondary px-4" asp-page="/Bookings/MyBookings">Xem vé của tôi</a>
+        </div>
+    </div>
+</div>

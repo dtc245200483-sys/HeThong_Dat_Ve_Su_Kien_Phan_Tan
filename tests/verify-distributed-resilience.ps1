@@ -41,9 +41,10 @@ $envVars = Read-DotEnv (Join-Path $RepoRoot ".env")
 $SaPassword = $envVars["MSSQL_SA_PASSWORD"]
 $RabbitUser = $envVars["RABBITMQ_USER"]
 $RabbitPass = $envVars["RABBITMQ_PASS"]
+$AdminPassword = $envVars["SEED_ADMIN_PASSWORD"]
 
-if ([string]::IsNullOrWhiteSpace($SaPassword) -or [string]::IsNullOrWhiteSpace($RabbitUser) -or [string]::IsNullOrWhiteSpace($RabbitPass)) {
-    throw "Thieu MSSQL_SA_PASSWORD / RABBITMQ_USER / RABBITMQ_PASS trong .env"
+if ([string]::IsNullOrWhiteSpace($SaPassword) -or [string]::IsNullOrWhiteSpace($RabbitUser) -or [string]::IsNullOrWhiteSpace($RabbitPass) -or [string]::IsNullOrWhiteSpace($AdminPassword)) {
+    throw "Thieu MSSQL_SA_PASSWORD / RABBITMQ_USER / RABBITMQ_PASS / SEED_ADMIN_PASSWORD trong .env"
 }
 
 function Invoke-SqlScalar {
@@ -98,7 +99,7 @@ function Wait-Until {
 function Invoke-ConcurrentBookings {
     param(
         [string]$EventId,
-        [string[]]$UserIds,
+        [hashtable[]]$UserSessions,
         [int]$Quantity = 1
     )
 
@@ -109,16 +110,16 @@ function Invoke-ConcurrentBookings {
     try {
         $tasks = [System.Collections.Generic.List[System.Threading.Tasks.Task[System.Net.Http.HttpResponseMessage]]]::new()
         $idx = 0
-        foreach ($uid in $UserIds) {
+        foreach ($session in $UserSessions) {
             $idx++
             $body = @{
                 eventId = $EventId
-                userId = $uid
                 quantity = $Quantity
             } | ConvertTo-Json -Compress
             $content = [System.Net.Http.StringContent]::new($body, [System.Text.Encoding]::UTF8, "application/json")
             $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$ApiBaseUrl/bookings")
             $req.Content = $content
+            $req.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new("Bearer", $session.AccessToken)
             $req.Headers.Add("X-Correlation-Id", "resilience-$idx-$([Guid]::NewGuid().ToString('N').Substring(0,8))")
             $tasks.Add($http.SendAsync($req))
         }
@@ -144,7 +145,7 @@ $StressEvent1 = "99999999-9999-9999-9999-999999999901"
 $StressEvent2 = "99999999-9999-9999-9999-999999999902"
 $StressEvent3 = "99999999-9999-9999-9999-999999999903"
 
-$StressUsers = 1..100 | ForEach-Object { "99999999-0000-0000-0000-{0:D12}" -f $_ }
+$StressSessions = @()
 
 function Cleanup-StressData {
     Write-Host "[Cleanup] Dang don du lieu test va dua booking-worker ve 1 instance..." -ForegroundColor DarkGray
@@ -161,7 +162,8 @@ DELETE FROM AuditLogs WHERE EventId IN ('$StressEvent1', '$StressEvent2', '$Stre
 DELETE FROM OutboxMessages WHERE CorrelationId LIKE 'resilience-%';
 DELETE FROM Bookings WHERE EventId IN ('$StressEvent1', '$StressEvent2', '$StressEvent3');
 DELETE FROM Events WHERE Id IN ('$StressEvent1', '$StressEvent2', '$StressEvent3');
-DELETE FROM Users WHERE Id LIKE '99999999-0000-0000-0000-%';
+DELETE FROM AspNetUserRoles WHERE UserId IN (SELECT Id FROM Users WHERE Email LIKE 'resilience-stress-%@test.local');
+DELETE FROM Users WHERE Email LIKE 'resilience-stress-%@test.local';
 "@
         Invoke-SqlExec $cleanSql
     } catch {
@@ -181,29 +183,59 @@ try {
 
     Cleanup-StressData
 
-    # Seed 3 su kien test + 100 user test
-    $seedUsersSql = [System.Text.StringBuilder]::new()
-    for ($i = 1; $i -le 100; $i++) {
-        $uid = "99999999-0000-0000-0000-{0:D12}" -f $i
-        $phone = "0999000{0:D3}" -f $i
-        [void]$seedUsersSql.AppendLine("INSERT INTO Users (Id, FullName, Email, PhoneNumber, CreatedAt) VALUES ('$uid', 'Stress User $i', 'stress-$i@test.local', '$phone', SYSDATETIMEOFFSET());")
+    # Kiem tra dang nhap Admin JWT va dang ky 100 tai khoan khach hang that qua /auth/register
+    $adminLoginBody = @{ email = "admin@eventticket.local"; password = $AdminPassword } | ConvertTo-Json -Compress
+    $adminAuth = Invoke-RestMethod -Method Post -Uri "$ApiBaseUrl/auth/login" -Body $adminLoginBody -ContentType "application/json" -TimeoutSec 10
+    if ([string]::IsNullOrWhiteSpace($adminAuth.accessToken) -or $adminAuth.role -ne "Admin") {
+        throw "Dang nhap Admin JWT that bai."
     }
 
     $seedEventsSql = @"
-INSERT INTO Events (Id, Title, Description, Venue, EventDate, Category, TotalTickets, AvailableTickets, Price, CreatedAt)
+INSERT INTO Events (Id, Title, Description, Venue, EventDate, Category, TotalTickets, AvailableTickets, Price, IsOpen, MaxTicketsPerUser, CreatedAt)
 VALUES
-('$StressEvent1', 'Stress Test 100 Concurrent', 'Automated concurrency test', 'Test Hall 1', DATEADD(day, 10, SYSDATETIMEOFFSET()), 'Concert', 50, 10, 100000, SYSDATETIMEOFFSET()),
-('$StressEvent2', 'Resilience Outage Recovery', 'Worker and RabbitMQ recovery test', 'Test Hall 2', DATEADD(day, 10, SYSDATETIMEOFFSET()), 'Workshop', 10, 10, 50000, SYSDATETIMEOFFSET()),
-('$StressEvent3', 'Multi-Worker Scale Test', '3 booking-worker instances load sharing', 'Test Hall 3', DATEADD(day, 10, SYSDATETIMEOFFSET()), 'Workshop', 20, 20, 0, SYSDATETIMEOFFSET());
+('$StressEvent1', 'Stress Test 100 Concurrent', 'Automated concurrency test', 'Test Hall 1', DATEADD(day, 10, SYSDATETIMEOFFSET()), 'Concert', 50, 10, 100000, 1, 4, SYSDATETIMEOFFSET()),
+('$StressEvent2', 'Resilience Outage Recovery', 'Worker and RabbitMQ recovery test', 'Test Hall 2', DATEADD(day, 10, SYSDATETIMEOFFSET()), 'Workshop', 10, 10, 50000, 1, 4, SYSDATETIMEOFFSET()),
+('$StressEvent3', 'Multi-Worker Scale Test', '3 booking-worker instances load sharing', 'Test Hall 3', DATEADD(day, 10, SYSDATETIMEOFFSET()), 'Workshop', 20, 20, 0, 1, 4, SYSDATETIMEOFFSET());
 "@
-    Invoke-SqlExec ($seedEventsSql + "`n" + $seedUsersSql.ToString())
-    Write-Host "[OK] Da tao du lieu test tam thoi (100 users + 3 stress events)." -ForegroundColor Green
+    Invoke-SqlExec $seedEventsSql
+
+    $regHttp = [System.Net.Http.HttpClient]::new()
+    $regHttp.Timeout = [TimeSpan]::FromSeconds(15)
+    try {
+        $regTasks = [System.Collections.Generic.List[System.Threading.Tasks.Task[System.Net.Http.HttpResponseMessage]]]::new()
+        for ($i = 1; $i -le 100; $i++) {
+            $regBody = @{
+                fullName = "Stress User $i"
+                email = "resilience-stress-$i@test.local"
+                phoneNumber = ("0999000{0:D3}" -f $i)
+                password = "StressPass123!"
+            } | ConvertTo-Json -Compress
+            $content = [System.Net.Http.StringContent]::new($regBody, [System.Text.Encoding]::UTF8, "application/json")
+            $regTasks.Add($regHttp.PostAsync("$ApiBaseUrl/auth/register", $content))
+        }
+        [System.Threading.Tasks.Task]::WaitAll($regTasks.ToArray())
+        $sessionsList = [System.Collections.Generic.List[hashtable]]::new()
+        foreach ($rt in $regTasks) {
+            $rResp = $rt.Result
+            $rJson = $rResp.Content.ReadAsStringAsync().Result
+            if ([int]$rResp.StatusCode -ne 201) {
+                throw "Dang ky user stress that bai (HTTP $([int]$rResp.StatusCode)): $rJson"
+            }
+            $parsed = $rJson | ConvertFrom-Json
+            $sessionsList.Add(@{ UserId = $parsed.userId; AccessToken = $parsed.accessToken })
+        }
+        $StressSessions = $sessionsList.ToArray()
+    }
+    finally {
+        $regHttp.Dispose()
+    }
+    Write-Host "[OK] Da tao du lieu test tam thoi (Admin JWT + 100 Customer JWTs + 3 stress events)." -ForegroundColor Green
 
     # ------------------------------------------------------------
     # SCENARIO 1: 100 Concurrent Requests vs 10 Tickets
     # ------------------------------------------------------------
     Write-Host "`n[1/4] Ban 100 HTTP POST /bookings dong thoi tranh 10 ve..." -ForegroundColor Yellow
-    $burstResults = Invoke-ConcurrentBookings -EventId $StressEvent1 -UserIds $StressUsers -Quantity 1
+    $burstResults = Invoke-ConcurrentBookings -EventId $StressEvent1 -UserSessions $StressSessions -Quantity 1
     $acceptedCount = @($burstResults | Where-Object { $_.StatusCode -eq 202 }).Count
     if ($acceptedCount -ne 100) {
         throw "Ky vong 100/100 HTTP 202 Accepted nhung nhan $acceptedCount."
@@ -230,8 +262,8 @@ VALUES
     Write-Host "`n[2/4] Dung booking-worker -> gui 3 don -> bat lai booking-worker..." -ForegroundColor Yellow
     docker compose stop booking-worker | Out-Null
 
-    $workerOffUsers = $StressUsers[0..2]
-    $resOff = Invoke-ConcurrentBookings -EventId $StressEvent2 -UserIds $workerOffUsers -Quantity 2
+    $workerOffSessions = $StressSessions[0..2]
+    $resOff = Invoke-ConcurrentBookings -EventId $StressEvent2 -UserSessions $workerOffSessions -Quantity 2
     if (@($resOff | Where-Object { $_.StatusCode -eq 202 }).Count -ne 3) {
         throw "Gui 3 don khi worker tat khong tra du 202 Accepted."
     }
@@ -262,8 +294,8 @@ VALUES
     Write-Host "`n[3/4] Dung rabbitmq -> gui 1 don qua API (Outbox giu lai) -> bat lai rabbitmq..." -ForegroundColor Yellow
     docker compose stop rabbitmq | Out-Null
 
-    $rabbitOffUser = @($StressUsers[3])
-    $resRabbitOff = Invoke-ConcurrentBookings -EventId $StressEvent2 -UserIds $rabbitOffUser -Quantity 1
+    $rabbitOffSession = @($StressSessions[3])
+    $resRabbitOff = Invoke-ConcurrentBookings -EventId $StressEvent2 -UserSessions $rabbitOffSession -Quantity 1
     if ($resRabbitOff[0].StatusCode -ne 202) {
         throw "API khong nhan don (202 Accepted) khi RabbitMQ tat! Status=$($resRabbitOff[0].StatusCode)"
     }
@@ -300,8 +332,8 @@ VALUES
     }
 
     $scaleStartUtc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-    $scaleUsers = $StressUsers[10..21]
-    $resScale = Invoke-ConcurrentBookings -EventId $StressEvent3 -UserIds $scaleUsers -Quantity 1
+    $scaleSessions = $StressSessions[10..21]
+    $resScale = Invoke-ConcurrentBookings -EventId $StressEvent3 -UserSessions $scaleSessions -Quantity 1
     if (@($resScale | Where-Object { $_.StatusCode -eq 202 }).Count -ne 12) {
         throw "Gui 12 don scale test khong du 12 responses 202 Accepted."
     }

@@ -1,0 +1,101 @@
+@page
+@model Ticket.Client.Pages.Account.LoginModel
+@{
+    ViewData["Title"] = "Đăng nhập";
+    ViewData["ActiveNav"] = "Login";
+}
+
+<section class="et-page-header">
+    <div class="container">
+        <a class="et-back-link d-inline-flex align-items-center gap-1 mb-2" asp-page="/Index">&larr; Về trang chủ</a>
+        <h1 class="et-page-title mb-1">Đăng nhập tài khoản</h1>
+        <p class="et-page-sub mb-0">Mỗi tài khoản quản lý riêng lịch sử vé đặt và hạn mức tối đa cho từng sự kiện.</p>
+    </div>
+</section>
+
+<div class="container py-4">
+    <div class="row justify-content-center">
+        <div class="col-md-7 col-lg-5">
+            <div class="et-surface p-4 p-md-5">
+                @if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+                {
+                    <div class="et-alert et-alert-danger mb-3" role="alert">@Model.ErrorMessage</div>
+                }
+
+                <form method="post">
+                    <input type="hidden" asp-for="ReturnUrl" />
+
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold" for="loginEmail">Email</label>
+                        <input id="loginEmail" asp-for="Input.Email" class="form-control" autocomplete="username"
+                               placeholder="email@example.com" required />
+                        <span asp-validation-for="Input.Email" class="text-danger small"></span>
+                    </div>
+
+                    <div class="mb-3">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <label class="form-label fw-semibold" for="loginPassword">Mật khẩu</label>
+                            <a class="small text-decoration-none" asp-page="/Account/ForgotPassword">Quên mật khẩu?</a>
+                        </div>
+                        <input id="loginPassword" asp-for="Input.Password" type="password" class="form-control"
+                               autocomplete="current-password" placeholder="Nhập mật khẩu..." required />
+                        <span asp-validation-for="Input.Password" class="text-danger small"></span>
+                    </div>
+
+                    <div class="d-grid mb-3">
+                        <button type="submit" class="btn btn-primary py-2 fw-semibold" id="loginSubmitBtn">
+                            Đăng nhập
+                        </button>
+                    </div>
+                </form>
+
+                <div class="text-center small text-secondary pt-3 border-top">
+                    Chưa có tài khoản?
+                    <a class="fw-semibold text-decoration-none" asp-page="/Account/Register" asp-route-returnUrl="@Model.ReturnUrl">
+                        Đăng ký ngay
+                    </a>
+                </div>
+
+                @if (Model.ShowDemoPanel)
+                {
+                    <div class="mt-4 p-3 rounded-3 border bg-light" id="demoCredentialsPanel">
+                        <div class="small fw-semibold text-dark mb-2">Tài khoản dùng thử nhanh (Môi trường Demo)</div>
+                        <div class="d-flex flex-wrap gap-2">
+                            @if (!string.IsNullOrWhiteSpace(Model.DemoCustomerPassword))
+                            {
+                                <button type="button" class="btn btn-outline-primary btn-sm"
+                                        id="fillDemoCustomerBtn"
+                                        data-demo-email="@Model.DemoCustomerEmail"
+                                        data-demo-pass="@Model.DemoCustomerPassword">
+                                    Điền Khách hàng (@Model.DemoCustomerEmail)
+                                </button>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(Model.DemoAdminPassword))
+                            {
+                                <button type="button" class="btn btn-outline-dark btn-sm"
+                                        id="fillDemoAdminBtn"
+                                        data-demo-email="@Model.DemoAdminEmail"
+                                        data-demo-pass="@Model.DemoAdminPassword">
+                                    Điền Quản trị viên (Admin)
+                                </button>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        document.querySelectorAll('[data-demo-email]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const emailInput = document.getElementById('loginEmail');
+                const passInput = document.getElementById('loginPassword');
+                if (emailInput) emailInput.value = btn.getAttribute('data-demo-email') || '';
+                if (passInput) passInput.value = btn.getAttribute('data-demo-pass') || '';
+            });
+        });
+    </script>
+}

@@ -1,0 +1,82 @@
+@page
+@model Ticket.Client.Pages.Account.ProfileModel
+@{
+    ViewData["Title"] = "Hồ sơ tài khoản";
+    ViewData["ActiveNav"] = "Profile";
+}
+
+<section class="et-page-header">
+    <div class="container">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div>
+                <h1 class="et-page-title mb-1">Hồ sơ tài khoản</h1>
+                <p class="et-page-sub mb-0">Cập nhật thông tin cá nhân và bảo mật tài khoản của bạn.</p>
+            </div>
+            <a class="btn btn-outline-primary px-3 py-2" asp-page="/Bookings/MyBookings">Xem vé của tôi &rarr;</a>
+        </div>
+    </div>
+</section>
+
+<div class="container py-4">
+    @if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+    {
+        <div class="et-alert et-alert-danger mb-4" role="alert">@Model.ErrorMessage</div>
+    }
+
+    <div class="row g-4">
+        <div class="col-lg-6">
+            <div class="et-surface p-4 h-100">
+                <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+                    <h2 class="h5 fw-bold mb-0">Thông tin cá nhân</h2>
+                    @if (Model.Profile is not null)
+                    {
+                        <span class="badge @(Model.Profile.Role == "Admin" ? "bg-dark" : "bg-primary")">
+                            @Model.Profile.Role
+                        </span>
+                    }
+                </div>
+
+                <form method="post" asp-page-handler="UpdateProfile">
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Email đăng nhập</label>
+                        <input class="form-control" value="@(Model.Profile?.Email ?? User.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value)" disabled />
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold" for="profileFullName">Họ và tên *</label>
+                        <input id="profileFullName" asp-for="ProfileForm.FullName" class="form-control" maxlength="150" required />
+                    </div>
+                    <div class="mb-4">
+                        <label class="form-label fw-semibold" for="profilePhone">Số điện thoại</label>
+                        <input id="profilePhone" asp-for="ProfileForm.PhoneNumber" class="form-control" maxlength="20" />
+                    </div>
+                    <button type="submit" class="btn btn-primary fw-semibold px-4" id="saveProfileBtn">
+                        Lưu thông tin
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        <div class="col-lg-6">
+            <div class="et-surface p-4 h-100">
+                <h2 class="h5 fw-bold mb-3 pb-2 border-bottom">Đổi mật khẩu</h2>
+                <form method="post" asp-page-handler="ChangePassword">
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold" for="currPass">Mật khẩu hiện tại *</label>
+                        <input id="currPass" asp-for="PasswordForm.CurrentPassword" type="password" class="form-control" required />
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold" for="newPass">Mật khẩu mới *</label>
+                        <input id="newPass" asp-for="PasswordForm.NewPassword" type="password" class="form-control" minlength="6" required />
+                    </div>
+                    <div class="mb-4">
+                        <label class="form-label fw-semibold" for="confirmNewPass">Xác nhận mật khẩu mới *</label>
+                        <input id="confirmNewPass" asp-for="PasswordForm.ConfirmNewPassword" type="password" class="form-control" minlength="6" required />
+                    </div>
+                    <button type="submit" class="btn btn-outline-primary fw-semibold px-4" id="changePasswordBtn">
+                        Đổi mật khẩu
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>

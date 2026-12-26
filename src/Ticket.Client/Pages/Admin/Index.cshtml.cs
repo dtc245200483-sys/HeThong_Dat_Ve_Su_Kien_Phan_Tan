@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Ticket.Client.Services;
@@ -8,12 +9,15 @@ using Ticket.Shared.Messaging;
 
 namespace Ticket.Client.Pages.AdminPanel;
 
+[Authorize(Roles = UserRoles.Admin)]
 public class IndexModel(TicketApiClient apiClient) : PageModel
 {
     public AdminDashboardDto? Dashboard { get; private set; }
     public List<EventDetailDto> Events { get; private set; } = [];
     public List<EventDetailDto> AllEventChoices { get; private set; } = [];
     public List<BookingDetailDto> Bookings { get; private set; } = [];
+    public List<AdminUserDto> Users { get; private set; } = [];
+    public Guid? CurrentAdminId => User.GetCurrentUserId();
     public string? ConnectionWarning { get; private set; }
 
     [BindProperty(SupportsGet = true)]
@@ -64,7 +68,8 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
             TotalTickets: EventForm.TotalTickets,
             Price: EventForm.Price,
             ImageUrl: string.IsNullOrWhiteSpace(EventForm.ImageUrl) ? null : EventForm.ImageUrl.Trim(),
-            IsOpen: EventForm.IsOpen);
+            IsOpen: EventForm.IsOpen,
+            MaxTicketsPerUser: EventForm.MaxTicketsPerUser);
 
         if (!EventForm.Id.HasValue || EventForm.Id == Guid.Empty)
         {
@@ -101,6 +106,49 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
 
         var statusVerb = result.Data.IsOpen ? "MỞ BÁN" : "TẠM ĐÓNG BÁN";
         TempData["SuccessMessage"] = $"Đã chuyển sự kiện \"{result.Data.Title}\" sang trạng thái {statusVerb}.";
+        return RedirectToAdmin();
+    }
+
+    public async Task<IActionResult> OnPostUpdatePurchaseLimitAsync(Guid id, int maxTicketsPerUser, CancellationToken ct)
+    {
+        var result = await apiClient.UpdateAdminEventPurchaseLimitAsync(id, maxTicketsPerUser, ct);
+        if (!result.IsSuccess || result.Data is null)
+        {
+            TempData["ErrorMessage"] = result.ErrorMessage ?? "Không thể cập nhật hạn mức vé cho sự kiện.";
+            return RedirectToAdmin();
+        }
+
+        TempData["SuccessMessage"] = result.Data.MaxTicketsPerUser == 0
+            ? $"Đã khóa quyền mua mới cho sự kiện \"{result.Data.Title}\"."
+            : $"Đã cập nhật giới hạn tối đa {result.Data.MaxTicketsPerUser} vé/tài khoản cho \"{result.Data.Title}\".";
+        return RedirectToAdmin();
+    }
+
+    public async Task<IActionResult> OnPostToggleUserLockAsync(Guid id, CancellationToken ct)
+    {
+        var result = await apiClient.ToggleAdminUserLockAsync(id, ct);
+        if (!result.IsSuccess || result.Data is null)
+        {
+            TempData["ErrorMessage"] = result.ErrorMessage ?? "Không thể cập nhật trạng thái khóa tài khoản.";
+            return RedirectToAdmin();
+        }
+
+        TempData["SuccessMessage"] = result.Data.IsLocked
+            ? $"Đã khóa tài khoản {result.Data.Email}."
+            : $"Đã mở khóa tài khoản {result.Data.Email}.";
+        return RedirectToAdmin();
+    }
+
+    public async Task<IActionResult> OnPostChangeUserRoleAsync(Guid id, string role, CancellationToken ct)
+    {
+        var result = await apiClient.UpdateAdminUserRoleAsync(id, role, ct);
+        if (!result.IsSuccess || result.Data is null)
+        {
+            TempData["ErrorMessage"] = result.ErrorMessage ?? "Không thể thay đổi vai trò tài khoản.";
+            return RedirectToAdmin();
+        }
+
+        TempData["SuccessMessage"] = $"Đã chuyển vai trò của {result.Data.Email} thành {result.Data.Role}.";
         return RedirectToAdmin();
     }
 
@@ -152,8 +200,9 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
             search: BookingSearch,
             take: 200,
             ct: ct);
+        var usersTask = apiClient.GetAdminUsersAsync(ct);
 
-        await Task.WhenAll(dashTask, eventsTask, allEventsTask, bookingsTask);
+        await Task.WhenAll(dashTask, eventsTask, allEventsTask, bookingsTask, usersTask);
 
         if (dashTask.Result.IsSuccess && dashTask.Result.Data is not null)
         {
@@ -185,6 +234,15 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
         else
         {
             ConnectionWarning ??= bookingsTask.Result.ErrorMessage;
+        }
+
+        if (usersTask.Result.IsSuccess && usersTask.Result.Data is not null)
+        {
+            Users = usersTask.Result.Data;
+        }
+        else
+        {
+            ConnectionWarning ??= usersTask.Result.ErrorMessage;
         }
     }
 
@@ -225,4 +283,7 @@ public class EventFormInput
     public string? ImageUrl { get; set; }
 
     public bool IsOpen { get; set; } = true;
+
+    [Range(0, 50)]
+    public int MaxTicketsPerUser { get; set; } = 4;
 }

@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Net;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Ticket.Client.Services;
@@ -12,7 +15,7 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
 
     public List<EventSummaryDto> Events { get; private set; } = [];
     public EventSummaryDto? FeaturedEvent { get; private set; }
-    public List<UserSummaryDto> Users { get; private set; } = [];
+    public Dictionary<Guid, int> MyQuotas { get; private set; } = [];
     public List<string> Categories { get; private set; } = [];
     public List<string> Locations { get; private set; } = [];
     public int TotalCount { get; private set; }
@@ -49,8 +52,9 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
     [BindProperty(Name = "p", SupportsGet = true)]
     public int CurrentPage { get; set; } = 1;
 
-    [BindProperty(SupportsGet = true)]
-    public Guid? UserId { get; set; }
+    public bool IsAuthenticated => User.Identity?.IsAuthenticated == true;
+
+    public int GetUsedTickets(Guid eventId) => MyQuotas.GetValueOrDefault(eventId, 0);
 
     public bool HasActiveFilters =>
         !string.IsNullOrWhiteSpace(Search) ||
@@ -69,12 +73,23 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
 
     public async Task<IActionResult> OnPostBookAsync(
         Guid eventId,
-        Guid userId,
         int quantity,
         CancellationToken ct)
     {
+        if (User.Identity?.IsAuthenticated != true)
+        {
+            return RedirectToPage("/Account/Login", new { returnUrl = Url.Page("/Index", BuildRouteValues()) });
+        }
+
         var result = await apiClient.CreateBookingAsync(
-            new CreateBookingRequest(eventId, userId, quantity), ct);
+            new CreateBookingRequest(eventId, null, quantity), ct);
+
+        if (result.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            TempData["ErrorMessage"] = "Phiên đăng nhập đã hết hạn hoặc bị thu hồi. Vui lòng đăng nhập lại.";
+            return RedirectToPage("/Account/Login", new { returnUrl = Url.Page("/Index", BuildRouteValues()) });
+        }
 
         if (!result.IsSuccess || result.Data is null)
         {
@@ -111,8 +126,6 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
             route["onlyAvailable"] = "true";
         if (!string.IsNullOrWhiteSpace(SortBy) && !string.Equals(SortBy, "date_asc", StringComparison.OrdinalIgnoreCase))
             route["sortBy"] = SortBy.Trim();
-        if (UserId.HasValue && UserId != Guid.Empty)
-            route["userId"] = UserId.Value.ToString();
 
         var targetPage = pageOverride ?? CurrentPage;
         if (targetPage > 1)
@@ -148,13 +161,15 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
             ct: ct);
 
         var catalogTask = apiClient.GetEventsAsync(ct: ct);
-        var usersTask = apiClient.GetUsersAsync(ct);
+        var quotasTask = User.Identity?.IsAuthenticated == true
+            ? apiClient.GetMyEventQuotasAsync(ct)
+            : Task.FromResult(ApiResult<Dictionary<Guid, int>>.Success([]));
 
-        await Task.WhenAll(pagedTask, catalogTask, usersTask);
+        await Task.WhenAll(pagedTask, catalogTask, quotasTask);
 
         var pagedResult = pagedTask.Result;
         var catalogResult = catalogTask.Result;
-        var usersResult = usersTask.Result;
+        var quotasResult = quotasTask.Result;
 
         if (!pagedResult.IsSuccess || pagedResult.Data is null)
         {
@@ -188,17 +203,9 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
             FeaturedEvent = Events.FirstOrDefault(e => e.IsOpen && e.AvailableTickets > 0) ?? Events[0];
         }
 
-        if (usersResult.IsSuccess && usersResult.Data is not null)
+        if (quotasResult.IsSuccess && quotasResult.Data is not null)
         {
-            Users = usersResult.Data;
-            if ((!UserId.HasValue || UserId == Guid.Empty) && Users.Count > 0)
-            {
-                UserId = Users[0].Id;
-            }
-        }
-        else if (ConnectionWarning is null && !usersResult.IsSuccess)
-        {
-            ConnectionWarning = usersResult.ErrorMessage;
+            MyQuotas = quotasResult.Data;
         }
     }
 

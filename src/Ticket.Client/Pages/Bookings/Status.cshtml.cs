@@ -1,3 +1,7 @@
+using System.Net;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Ticket.Client.Services;
@@ -5,6 +9,7 @@ using Ticket.Shared.DTOs;
 
 namespace Ticket.Client.Pages.Bookings;
 
+[Authorize]
 public class StatusModel(TicketApiClient apiClient) : PageModel
 {
     public BookingDetailDto? Booking { get; private set; }
@@ -13,14 +18,21 @@ public class StatusModel(TicketApiClient apiClient) : PageModel
     [BindProperty(SupportsGet = true)]
     public Guid? Id { get; set; }
 
-    public async Task OnGetAsync(CancellationToken ct)
+    public async Task<IActionResult> OnGetAsync(CancellationToken ct)
     {
         if (!Id.HasValue || Id == Guid.Empty)
         {
-            return;
+            return Page();
         }
 
         var result = await apiClient.GetBookingByIdAsync(Id.Value, ct);
+        if (result.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            TempData["ErrorMessage"] = "Phiên đăng nhập đã hết hạn hoặc bị thu hồi. Vui lòng đăng nhập lại.";
+            return RedirectToPage("/Account/Login", new { returnUrl = Url.Page("/Bookings/Status", new { id = Id }) });
+        }
+
         if (!result.IsSuccess)
         {
             ErrorNotice = result.ErrorMessage;
@@ -29,6 +41,8 @@ public class StatusModel(TicketApiClient apiClient) : PageModel
         {
             Booking = result.Data;
         }
+
+        return Page();
     }
 
     public async Task<IActionResult> OnGetJsonAsync(Guid id, CancellationToken ct)

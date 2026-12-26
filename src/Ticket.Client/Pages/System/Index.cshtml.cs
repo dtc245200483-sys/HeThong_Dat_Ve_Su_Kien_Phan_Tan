@@ -1,10 +1,13 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Ticket.Client.Services;
 using Ticket.Shared.DTOs;
+using Ticket.Shared.Messaging;
 
 namespace Ticket.Client.Pages.SystemMonitor;
 
+[Authorize(Roles = UserRoles.Admin)]
 public class IndexModel(TicketApiClient apiClient) : PageModel
 {
     public SystemOverviewDto? Overview { get; private set; }

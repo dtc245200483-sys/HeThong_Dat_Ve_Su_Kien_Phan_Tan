@@ -1,3 +1,6 @@
+using System.Net;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Ticket.Client.Services;
@@ -8,14 +11,13 @@ namespace Ticket.Client.Pages.Events;
 public class DetailsModel(TicketApiClient apiClient) : PageModel
 {
     public EventDetailDto? Event { get; private set; }
-    public List<UserSummaryDto> Users { get; private set; } = [];
+    public EventUserQuotaDto? MyQuota { get; private set; }
     public string? ErrorNotice { get; private set; }
-
-    [BindProperty(SupportsGet = true)]
-    public Guid? UserId { get; set; }
 
     [BindProperty]
     public int Quantity { get; set; } = 1;
+
+    public bool IsAuthenticated => User.Identity?.IsAuthenticated == true;
 
     public async Task<IActionResult> OnGetAsync(Guid id, CancellationToken ct)
     {
@@ -25,19 +27,25 @@ public class DetailsModel(TicketApiClient apiClient) : PageModel
 
     public async Task<IActionResult> OnPostBookAsync(Guid id, CancellationToken ct)
     {
-        if (!UserId.HasValue || UserId == Guid.Empty)
+        if (User.Identity?.IsAuthenticated != true)
         {
-            TempData["ErrorMessage"] = "Vui lòng chọn người dùng trước khi đặt vé.";
-            return RedirectToPage(new { id });
+            return RedirectToPage("/Account/Login", new { returnUrl = Url.Page("/Events/Details", new { id }) });
         }
 
         var result = await apiClient.CreateBookingAsync(
-            new CreateBookingRequest(id, UserId.Value, Quantity), ct);
+            new CreateBookingRequest(id, null, Quantity), ct);
+
+        if (result.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            TempData["ErrorMessage"] = "Phiên đăng nhập đã hết hạn hoặc bị thu hồi. Vui lòng đăng nhập lại.";
+            return RedirectToPage("/Account/Login", new { returnUrl = Url.Page("/Events/Details", new { id }) });
+        }
 
         if (!result.IsSuccess || result.Data is null)
         {
             TempData["ErrorMessage"] = result.ErrorMessage ?? "Không thể gửi yêu cầu đặt vé.";
-            return RedirectToPage(new { id, userId = UserId });
+            return RedirectToPage(new { id });
         }
 
         TempData["SuccessMessage"] = $"Yêu cầu đặt {result.Data.Quantity} vé đã được gửi vào hàng đợi xử lý.";
@@ -47,9 +55,11 @@ public class DetailsModel(TicketApiClient apiClient) : PageModel
     private async Task LoadDataAsync(Guid id, CancellationToken ct)
     {
         var eventTask = apiClient.GetEventByIdAsync(id, ct);
-        var usersTask = apiClient.GetUsersAsync(ct);
+        var quotaTask = User.Identity?.IsAuthenticated == true
+            ? apiClient.GetMyEventQuotaAsync(id, ct)
+            : Task.FromResult(ApiResult<EventUserQuotaDto>.Fail("Anonymous"));
 
-        await Task.WhenAll(eventTask, usersTask);
+        await Task.WhenAll(eventTask, quotaTask);
 
         if (!eventTask.Result.IsSuccess)
         {
@@ -60,13 +70,9 @@ public class DetailsModel(TicketApiClient apiClient) : PageModel
             Event = eventTask.Result.Data;
         }
 
-        if (usersTask.Result.IsSuccess && usersTask.Result.Data is not null)
+        if (quotaTask.Result.IsSuccess)
         {
-            Users = usersTask.Result.Data;
-            if ((!UserId.HasValue || UserId == Guid.Empty) && Users.Count > 0)
-            {
-                UserId = Users[0].Id;
-            }
+            MyQuota = quotaTask.Result.Data;
         }
     }
 }

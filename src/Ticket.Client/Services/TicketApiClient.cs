@@ -55,11 +55,93 @@ public class TicketApiClient(
     public Task<ApiResult<EventDetailDto>> GetEventByIdAsync(Guid id, CancellationToken ct = default) =>
         SendGetAsync<EventDetailDto>($"events/{id}", ct);
 
+    public Task<ApiResult<Dictionary<Guid, int>>> GetMyEventQuotasAsync(CancellationToken ct = default) =>
+        SendGetAsync<Dictionary<Guid, int>>("events/my-quotas", ct);
+
+    public Task<ApiResult<EventUserQuotaDto>> GetMyEventQuotaAsync(Guid id, CancellationToken ct = default) =>
+        SendGetAsync<EventUserQuotaDto>($"events/{id}/my-quota", ct);
+
+    public async Task<ApiResult<AuthResponse>> RegisterAsync(RegisterRequest request, CancellationToken ct = default) =>
+        await SendPostAsync<RegisterRequest, AuthResponse>("auth/register", request, ct);
+
+    public async Task<ApiResult<AuthResponse>> LoginAsync(LoginRequest request, CancellationToken ct = default) =>
+        await SendPostAsync<LoginRequest, AuthResponse>("auth/login", request, ct);
+
+    public async Task<ApiResult<ForgotPasswordResponse>> ForgotPasswordAsync(ForgotPasswordRequest request, CancellationToken ct = default) =>
+        await SendPostAsync<ForgotPasswordRequest, ForgotPasswordResponse>("auth/forgot-password", request, ct);
+
+    public async Task<ApiResult<string>> ResetPasswordAsync(ResetPasswordRequest request, CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await httpClient.PostAsJsonAsync("auth/reset-password", request, ct);
+            if (response.IsSuccessStatusCode)
+            {
+                return ApiResult<string>.Success("Đã đặt lại mật khẩu thành công.", response.StatusCode);
+            }
+
+            var raw = await response.Content.ReadAsStringAsync(ct);
+            return ApiResult<string>.Fail(TryExtractError(raw) ?? $"Lỗi HTTP {(int)response.StatusCode}.", response.StatusCode);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for POST /auth/reset-password.", ApiBaseUrl);
+            return ApiResult<string>.Fail($"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
+        }
+    }
+
+    public Task<ApiResult<UserProfileDto>> GetProfileAsync(CancellationToken ct = default) =>
+        SendGetAsync<UserProfileDto>("auth/me", ct);
+
+    public async Task<ApiResult<UserProfileDto>> UpdateProfileAsync(UpdateProfileRequest request, CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await httpClient.PutAsJsonAsync("auth/me", request, ct);
+            return await ReadResponseAsync<UserProfileDto>(response, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for PUT /auth/me.", ApiBaseUrl);
+            return ApiResult<UserProfileDto>.Fail($"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
+        }
+    }
+
+    public async Task<ApiResult<string>> ChangePasswordAsync(ChangePasswordRequest request, CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await httpClient.PostAsJsonAsync("auth/change-password", request, ct);
+            if (response.IsSuccessStatusCode)
+            {
+                return ApiResult<string>.Success("Đã đổi mật khẩu thành công.", response.StatusCode);
+            }
+
+            var raw = await response.Content.ReadAsStringAsync(ct);
+            return ApiResult<string>.Fail(TryExtractError(raw) ?? $"Lỗi HTTP {(int)response.StatusCode}.", response.StatusCode);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for POST /auth/change-password.", ApiBaseUrl);
+            return ApiResult<string>.Fail($"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
+        }
+    }
+
     public Task<ApiResult<List<UserSummaryDto>>> GetUsersAsync(CancellationToken ct = default) =>
         SendGetAsync<List<UserSummaryDto>>("users", ct);
 
     public Task<ApiResult<BookingDetailDto>> GetBookingByIdAsync(Guid id, CancellationToken ct = default) =>
         SendGetAsync<BookingDetailDto>($"bookings/{id}", ct);
+
+    public Task<ApiResult<List<BookingDetailDto>>> GetMyBookingsAsync(
+        string? status = null,
+        CancellationToken ct = default)
+    {
+        var path = string.IsNullOrWhiteSpace(status)
+            ? "bookings/mine"
+            : $"bookings/mine?status={Uri.EscapeDataString(status.Trim())}";
+        return SendGetAsync<List<BookingDetailDto>>(path, ct);
+    }
 
     public Task<ApiResult<List<BookingDetailDto>>> GetUserBookingsAsync(
         Guid userId,
@@ -280,6 +362,60 @@ public class TicketApiClient(
         }
     }
 
+    public async Task<ApiResult<EventDetailDto>> UpdateAdminEventPurchaseLimitAsync(
+        Guid id,
+        int maxTicketsPerUser,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await httpClient.PatchAsJsonAsync(
+                $"admin/events/{id}/purchase-limit",
+                new UpdatePurchaseLimitRequest(maxTicketsPerUser),
+                ct);
+            return await ReadResponseAsync<EventDetailDto>(response, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for PATCH /admin/events/{EventId}/purchase-limit.", ApiBaseUrl, id);
+            return ApiResult<EventDetailDto>.Fail($"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
+        }
+    }
+
+    public Task<ApiResult<List<AdminUserDto>>> GetAdminUsersAsync(CancellationToken ct = default) =>
+        SendGetAsync<List<AdminUserDto>>("admin/users", ct);
+
+    public async Task<ApiResult<AdminUserDto>> ToggleAdminUserLockAsync(Guid id, CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await httpClient.PatchAsync($"admin/users/{id}/toggle-lock", null, ct);
+            return await ReadResponseAsync<AdminUserDto>(response, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for PATCH /admin/users/{UserId}/toggle-lock.", ApiBaseUrl, id);
+            return ApiResult<AdminUserDto>.Fail($"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
+        }
+    }
+
+    public async Task<ApiResult<AdminUserDto>> UpdateAdminUserRoleAsync(Guid id, string role, CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await httpClient.PutAsJsonAsync(
+                $"admin/users/{id}/role",
+                new UpdateUserRoleRequest(role),
+                ct);
+            return await ReadResponseAsync<AdminUserDto>(response, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for PUT /admin/users/{UserId}/role.", ApiBaseUrl, id);
+            return ApiResult<AdminUserDto>.Fail($"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
+        }
+    }
+
     public Task<ApiResult<List<BookingDetailDto>>> GetAdminBookingsAsync(
         string? status = null,
         Guid? eventId = null,
@@ -332,6 +468,24 @@ public class TicketApiClient(
         {
             logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for CSV export.", ApiBaseUrl);
             return (false, null, null, $"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
+        }
+    }
+
+    private async Task<ApiResult<TResponse>> SendPostAsync<TRequest, TResponse>(
+        string path,
+        TRequest payload,
+        CancellationToken ct)
+    {
+        try
+        {
+            using var response = await httpClient.PostAsJsonAsync(path, payload, ct);
+            return await ReadResponseAsync<TResponse>(response, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for POST /{Path}.", ApiBaseUrl, path);
+            return ApiResult<TResponse>.Fail(
+                $"Không kết nối được tới Ticket API ({ApiBaseUrl}). Hãy đảm bảo Ticket.Api đang chạy.");
         }
     }
 

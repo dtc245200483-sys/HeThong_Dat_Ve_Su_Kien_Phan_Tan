@@ -11,7 +11,7 @@
 {
     <section class="et-page-header">
         <div class="container">
-            <a class="et-back-link d-inline-flex align-items-center gap-1 mb-2" asp-page="/Index" asp-route-userId="@Model.UserId">&larr; Quay lại danh sách sự kiện</a>
+            <a class="et-back-link d-inline-flex align-items-center gap-1 mb-2" asp-page="/Index">&larr; Quay lại danh sách sự kiện</a>
             <h1 class="et-page-title mb-0">Thông tin sự kiện</h1>
         </div>
     </section>
@@ -32,14 +32,23 @@ else if (Model.Event is not null)
     var barColor = status.BarColor;
     var localDate = UiFormatters.ToVietnamTime(ev.EventDate);
     var coverUrl = UiFormatters.ResolveEventImageUrl(ev.ImageUrl, ev.Category);
+    var usedTickets = Model.MyQuota?.UsedTickets ?? 0;
+    var remainingAllowance = Model.IsAuthenticated
+        ? Math.Max(0, ev.MaxTicketsPerUser - usedTickets)
+        : ev.MaxTicketsPerUser;
+    var isLockedBuy = ev.MaxTicketsPerUser <= 0;
+    var isQuotaExhausted = Model.IsAuthenticated && ev.MaxTicketsPerUser > 0 && remainingAllowance == 0;
+    var maxSelectable = Math.Min(Math.Max(1, ev.AvailableTickets), Math.Max(1, remainingAllowance));
 
     <section class="et-page-header"
              data-event-details="@ev.Id"
              data-total-tickets="@ev.TotalTickets"
              data-available-tickets="@ev.AvailableTickets"
-             data-is-open="@(ev.IsOpen ? "true" : "false")">
+             data-is-open="@(ev.IsOpen ? "true" : "false")"
+             data-max-per-user="@ev.MaxTicketsPerUser"
+             data-used-tickets="@usedTickets">
         <div class="container">
-            <a class="et-back-link d-inline-flex align-items-center gap-1 mb-2" asp-page="/Index" asp-route-userId="@Model.UserId">
+            <a class="et-back-link d-inline-flex align-items-center gap-1 mb-2" asp-page="/Index">
                 &larr; Quay lại danh sách sự kiện
             </a>
             <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
@@ -114,7 +123,7 @@ else if (Model.Event is not null)
                             Sự kiện này hiện đang tạm đóng bán vé theo cấu hình quản trị viên. Các đơn đã đặt trước vẫn có thể tra cứu hoặc hủy vé bình thường.
                         </div>
                         <div class="d-grid">
-                            <a class="btn btn-primary" asp-page="/Index" asp-route-userId="@Model.UserId">Khám phá sự kiện khác</a>
+                            <a class="btn btn-primary" asp-page="/Index">Khám phá sự kiện khác</a>
                         </div>
                     </div>
 
@@ -123,49 +132,99 @@ else if (Model.Event is not null)
                             Sự kiện này hiện đã hết vé. Bạn vẫn có thể xem các đơn đã đặt trước đó trong mục Vé của tôi.
                         </div>
                         <div class="d-grid">
-                            <a class="btn btn-primary" asp-page="/Index" asp-route-userId="@Model.UserId">Khám phá sự kiện khác</a>
+                            <a class="btn btn-primary" asp-page="/Index">Khám phá sự kiện khác</a>
                         </div>
                     </div>
 
-                    <form method="post" asp-page-handler="Book" class="@(!isClosed && !isSoldOut ? "" : "d-none")" data-details-book-form>
-                        <div class="mb-3">
-                            <label class="form-label" for="bookingUserSelect">Người đặt vé</label>
-                            <select id="bookingUserSelect" asp-for="UserId" class="form-select">
-                                @foreach (var user in Model.Users)
-                                {
-                                    <option value="@user.Id">@user.FullName (@user.Email)</option>
-                                }
-                            </select>
+                    <div class="@(!isClosed && !isSoldOut && isLockedBuy ? "" : "d-none")" data-details-locked-panel>
+                        <div class="et-alert et-alert-warning mb-3">
+                            Quản trị viên hiện đang tạm khóa quyền mua vé mới cho sự kiện này (giới hạn hiện tại: 0 vé / tài khoản).
                         </div>
+                        <div class="d-grid">
+                            <a class="btn btn-primary" asp-page="/Index">Khám phá sự kiện khác</a>
+                        </div>
+                    </div>
 
-                        <div class="mb-3">
-                            <label class="form-label d-block" for="qtyInput" data-details-qty-label>Số lượng vé (tối đa @Math.Min(10, Math.Max(1, ev.AvailableTickets)))</label>
-                            <div class="et-qty-stepper">
-                                <button type="button" class="et-qty-btn" data-qty-step="-1" aria-label="Giảm số lượng">−</button>
-                                <input id="qtyInput" asp-for="Quantity" type="number" min="1" max="@Math.Min(10, Math.Max(1, ev.AvailableTickets))" class="form-control" />
-                                <button type="button" class="et-qty-btn" data-qty-step="1" aria-label="Tăng số lượng">+</button>
+                    @if (!Model.IsAuthenticated)
+                    {
+                        <div class="@(!isClosed && !isSoldOut && !isLockedBuy ? "" : "d-none")" data-details-login-panel>
+                            <div class="et-info-tile mb-3">
+                                <div class="et-info-label">Giới hạn đặt vé</div>
+                                <div class="et-info-value">Tối đa @ev.MaxTicketsPerUser vé / tài khoản</div>
+                            </div>
+                            <div class="et-alert et-alert-info mb-3">
+                                Vui lòng đăng nhập tài khoản cá nhân để đặt vé và lưu vé vào mục <strong>Vé của tôi</strong>.
+                            </div>
+                            <div class="d-grid gap-2">
+                                <a class="btn btn-primary py-2 fw-semibold"
+                                   asp-page="/Account/Login"
+                                   asp-route-returnUrl="@Url.Page("/Events/Details", new { id = ev.Id })"
+                                   id="detailsLoginBtn">
+                                    Đăng nhập để đặt vé
+                                </a>
+                                <a class="btn btn-outline-secondary btn-sm"
+                                   asp-page="/Account/Register"
+                                   asp-route-returnUrl="@Url.Page("/Events/Details", new { id = ev.Id })">
+                                    Chưa có tài khoản? Đăng ký ngay
+                                </a>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="et-info-tile mb-3" data-details-quota-box>
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <span class="et-info-label mb-0">Tài khoản đặt vé</span>
+                                <span class="badge bg-primary">@User.Identity?.Name</span>
+                            </div>
+                            <div class="small text-secondary" data-details-quota-text>
+                                Hạn mức sự kiện: Đã đặt/giữ <strong>@usedTickets / @ev.MaxTicketsPerUser</strong> vé (còn đặt thêm tối đa <strong>@remainingAllowance</strong> vé).
                             </div>
                         </div>
 
-                        <div class="et-info-tile mb-4 d-flex justify-content-between align-items-center">
-                            <span class="text-secondary fw-semibold">Tạm tính</span>
-                            <span class="et-price @(ev.Price <= 0 ? "is-free" : "")"
-                                  id="bookingTotalPreview"
-                                  data-unit-price="@ev.Price.ToString(CultureInfo.InvariantCulture)">
-                                @UiFormatters.FormatPrice(ev.Price)
-                            </span>
+                        <div class="@(!isClosed && !isSoldOut && !isLockedBuy && isQuotaExhausted ? "" : "d-none")" data-details-exhausted-panel>
+                            <div class="et-alert et-alert-warning mb-3">
+                                Bạn đã đạt giới hạn tối đa <strong>@usedTickets / @ev.MaxTicketsPerUser</strong> vé cho sự kiện này. Bạn có thể hủy đơn cũ trong mục Vé của tôi nếu muốn đặt lại.
+                            </div>
+                            <div class="d-grid">
+                                <a class="btn btn-outline-primary" asp-page="/Bookings/MyBookings">Đi tới Vé của tôi</a>
+                            </div>
                         </div>
 
-                        <div class="d-grid">
-                            <button type="submit" class="btn btn-primary py-2" disabled="@(Model.Users.Count == 0)">
-                                Gửi yêu cầu đặt vé
-                            </button>
-                        </div>
+                        <form method="post" asp-page-handler="Book"
+                              class="@(!isClosed && !isSoldOut && !isLockedBuy && !isQuotaExhausted ? "" : "d-none")"
+                              data-details-book-form>
+                            <div class="mb-3">
+                                <label class="form-label d-block" for="qtyInput" data-details-qty-label>
+                                    Số lượng vé (tối đa @maxSelectable)
+                                </label>
+                                <div class="et-qty-stepper">
+                                    <button type="button" class="et-qty-btn" data-qty-step="-1" aria-label="Giảm số lượng">−</button>
+                                    <input id="qtyInput" asp-for="Quantity" type="number" min="1" max="@maxSelectable" class="form-control" />
+                                    <button type="button" class="et-qty-btn" data-qty-step="1" aria-label="Tăng số lượng">+</button>
+                                </div>
+                            </div>
 
-                        <p class="small text-muted mt-3 mb-0">
-                            Yêu cầu được tiếp nhận ở trạng thái <strong>Đang xử lý</strong> và xác nhận tự động trong vài giây.
-                        </p>
-                    </form>
+                            <div class="et-info-tile mb-4 d-flex justify-content-between align-items-center">
+                                <span class="text-secondary fw-semibold">Tạm tính</span>
+                                <span class="et-price @(ev.Price <= 0 ? "is-free" : "")"
+                                      id="bookingTotalPreview"
+                                      data-unit-price="@ev.Price.ToString(CultureInfo.InvariantCulture)">
+                                    @UiFormatters.FormatPrice(ev.Price)
+                                </span>
+                            </div>
+
+                            <div class="d-grid">
+                                <button type="submit" class="btn btn-primary py-2" id="detailsSubmitBookingBtn">
+                                    Gửi yêu cầu đặt vé
+                                </button>
+                            </div>
+
+                            <p class="small text-muted mt-3 mb-0">
+                                Yêu cầu được tiếp nhận ở trạng thái <strong>Đang xử lý</strong> và xác nhận tự động trong vài giây.
+                            </p>
+                        </form>
+                    }
                 </div>
             </div>
         </div>

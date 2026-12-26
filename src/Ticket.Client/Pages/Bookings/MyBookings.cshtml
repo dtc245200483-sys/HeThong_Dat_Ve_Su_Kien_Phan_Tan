@@ -17,7 +17,7 @@
                     Theo dõi lịch sử yêu cầu đặt vé, kiểm tra trạng thái xác nhận và hủy vé khi cần.
                 </p>
             </div>
-            <a class="btn btn-primary px-3 py-2" asp-page="/Index" asp-route-userId="@Model.UserId">
+            <a class="btn btn-primary px-3 py-2" asp-page="/Index">
                 + Khám phá sự kiện
             </a>
         </div>
@@ -26,38 +26,30 @@
 
 <div class="container py-4">
     <section class="et-toolbar mb-4">
-        <form method="get" class="row g-3 align-items-end">
-            <input type="hidden" name="status" value="@Model.Status" />
-
-            <div class="col-md-6 col-lg-5">
-                <label class="form-label" for="myBookingsUser">Tài khoản người dùng</label>
-                <select id="myBookingsUser" name="userId" class="form-select" onchange="this.form.submit()">
-                    @foreach (var user in Model.Users)
-                    {
-                        <option value="@user.Id" selected="@(Model.UserId == user.Id)">
-                            @user.FullName (@user.Email)
-                        </option>
-                    }
-                </select>
+        <div class="row g-3 align-items-center">
+            <div class="col-md-5 col-lg-4">
+                <div class="small text-muted">Tài khoản đang xem</div>
+                <div class="fw-semibold text-dark">@User.Identity?.Name</div>
+                <div class="small text-secondary">@User.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value</div>
             </div>
 
-            <div class="col-md-6 col-lg-7">
+            <div class="col-md-7 col-lg-8">
                 <div class="form-label">Lọc theo trạng thái</div>
                 <div class="et-cat-chips">
                     <a class="et-cat-chip @(string.IsNullOrWhiteSpace(Model.Status) ? "active" : "")"
-                       asp-page="/Bookings/MyBookings" asp-route-userId="@Model.UserId">
+                       asp-page="/Bookings/MyBookings">
                         Tất cả
                     </a>
                     @foreach (var st in statuses)
                     {
                         <a class="et-cat-chip @(Model.Status == st ? "active" : "")"
-                           asp-page="/Bookings/MyBookings" asp-route-userId="@Model.UserId" asp-route-status="@st">
+                           asp-page="/Bookings/MyBookings" asp-route-status="@st">
                             @UiFormatters.GetStatusShortLabel(st)
                         </a>
                     }
                 </div>
             </div>
-        </form>
+        </div>
     </section>
 
     @if (!string.IsNullOrWhiteSpace(Model.ConnectionWarning))
@@ -75,7 +67,7 @@
             </div>
             <h2 class="h5 fw-bold mb-1">Chưa có đơn đặt vé nào</h2>
             <p class="text-secondary mb-3">Tài khoản này chưa có đơn phù hợp với bộ lọc hiện tại.</p>
-            <a class="btn btn-primary" asp-page="/Index" asp-route-userId="@Model.UserId">Đặt vé sự kiện ngay</a>
+            <a class="btn btn-primary" asp-page="/Index">Đặt vé sự kiện ngay</a>
         </div>
     }
     else if (Model.Bookings.Count > 0)
@@ -140,7 +132,6 @@
                                 <form method="post" asp-page-handler="Cancel"
                                       data-confirm-message="Xác nhận hủy @b.Quantity vé của sự kiện '@b.EventTitle' và hoàn lại số lượng vé về kho?">
                                     <input type="hidden" name="id" value="@b.Id" />
-                                    <input type="hidden" name="userId" value="@Model.UserId" />
                                     <input type="hidden" name="status" value="@Model.Status" />
                                     <button type="submit" class="btn btn-sm btn-outline-danger">
                                         Hủy vé

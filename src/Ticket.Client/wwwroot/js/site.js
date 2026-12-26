@@ -105,6 +105,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 4. SignalR realtime updates for Inventory & Booking Status
     const hubUrl = document.body.getAttribute('data-signalr-hub');
+    const hubToken = document.body.getAttribute('data-signalr-token') || '';
     const dotEl = document.getElementById('etRealtimeDot');
     const labelEl = document.getElementById('etRealtimeLabel');
 
@@ -159,7 +160,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    const syncEventVisuals = (eventId, availableOverride, totalOverride, isOpenOverride) => {
+    const syncEventVisuals = (eventId, availableOverride, totalOverride, isOpenOverride, maxPerUserOverride) => {
         const normalizedId = String(eventId || '').toLowerCase();
 
         document.querySelectorAll('[data-event-card]').forEach((card) => {
@@ -168,10 +169,13 @@ document.addEventListener('DOMContentLoaded', () => {
             const prevAvail = Number(card.getAttribute('data-available-tickets') || '0');
             const prevTotal = Number(card.getAttribute('data-total-tickets') || '0');
             const prevOpen = card.getAttribute('data-is-open') !== 'false';
+            const prevMaxPerUser = Number(card.getAttribute('data-max-per-user') || '4');
+            const usedTickets = Number(card.getAttribute('data-used-tickets') || '0');
 
             const availableTickets = typeof availableOverride === 'number' ? availableOverride : prevAvail;
             const totalTickets = typeof totalOverride === 'number' ? totalOverride : prevTotal;
             const isOpen = typeof isOpenOverride === 'boolean' ? isOpenOverride : prevOpen;
+            const maxPerUser = typeof maxPerUserOverride === 'number' ? maxPerUserOverride : prevMaxPerUser;
 
             const openDelta = (isOpen && availableTickets > 0 ? 1 : 0) - (prevOpen && prevAvail > 0 ? 1 : 0);
             const availDelta = (isOpen ? availableTickets : 0) - (prevOpen ? prevAvail : 0);
@@ -181,6 +185,7 @@ document.addEventListener('DOMContentLoaded', () => {
             card.setAttribute('data-available-tickets', String(availableTickets));
             card.setAttribute('data-total-tickets', String(totalTickets));
             card.setAttribute('data-is-open', isOpen ? 'true' : 'false');
+            card.setAttribute('data-max-per-user', String(maxPerUser));
             card.classList.toggle('is-soldout', ui.isSoldOut);
             card.classList.toggle('is-closed', ui.isClosed);
 
@@ -199,16 +204,38 @@ document.addEventListener('DOMContentLoaded', () => {
                 progressBar.style.backgroundColor = ui.barColor;
             }
 
+            const quotaLabel = card.querySelector('[data-event-quota-label]');
+            const isLockedBuy = maxPerUser <= 0;
+            const remainingAllowance = Math.max(0, maxPerUser - usedTickets);
+            const isQuotaFull = !isLockedBuy && Boolean(hubToken) && remainingAllowance === 0;
+            if (quotaLabel) {
+                quotaLabel.innerHTML = isLockedBuy
+                    ? '<span class="text-danger fw-medium">Sự kiện đang tạm khóa quyền mua vé mới</span>'
+                    : hubToken
+                        ? `Hạn mức: Đã đặt/giữ <strong>${usedTickets}/${maxPerUser}</strong> vé`
+                        : `Giới hạn: Tối đa ${maxPerUser} vé / tài khoản`;
+            }
+
             const closedBox = card.querySelector('[data-event-closed]');
             const soldOutBox = card.querySelector('[data-event-soldout]');
+            const lockedBox = card.querySelector('[data-event-locked]');
+            const loginBox = card.querySelector('[data-event-book-login]');
+            const quotaFullBox = card.querySelector('[data-event-quota-full]');
             const bookForm = card.querySelector('[data-event-book-form]');
             if (closedBox) closedBox.classList.toggle('d-none', !ui.isClosed);
             if (soldOutBox) soldOutBox.classList.toggle('d-none', ui.isClosed || !ui.isSoldOut);
-            if (bookForm) bookForm.classList.toggle('d-none', ui.isClosed || ui.isSoldOut);
+            if (lockedBox) lockedBox.classList.toggle('d-none', ui.isClosed || ui.isSoldOut || !isLockedBuy);
+            if (loginBox) loginBox.classList.toggle('d-none', ui.isClosed || ui.isSoldOut || isLockedBuy);
+            if (quotaFullBox) {
+                quotaFullBox.classList.toggle('d-none', ui.isClosed || ui.isSoldOut || isLockedBuy || !isQuotaFull);
+                const fullBtn = quotaFullBox.querySelector('button');
+                if (fullBtn) fullBtn.textContent = `Đã đạt giới hạn ${usedTickets}/${maxPerUser} vé`;
+            }
+            if (bookForm) bookForm.classList.toggle('d-none', ui.isClosed || ui.isSoldOut || isLockedBuy || isQuotaFull);
 
             const cardQty = card.querySelector('[data-event-qty-input]');
             if (cardQty) {
-                const maxPerOrder = Math.min(10, Math.max(1, availableTickets));
+                const maxPerOrder = Math.min(Math.max(1, availableTickets), Math.max(1, remainingAllowance));
                 cardQty.setAttribute('max', String(maxPerOrder));
                 if (Number(cardQty.value || '1') > maxPerOrder) {
                     cardQty.value = String(maxPerOrder);
@@ -252,16 +279,23 @@ document.addEventListener('DOMContentLoaded', () => {
             const prevAvail = Number(detailsHeader.getAttribute('data-available-tickets') || '0');
             const prevTotal = Number(detailsHeader.getAttribute('data-total-tickets') || '0');
             const prevOpen = detailsHeader.getAttribute('data-is-open') !== 'false';
+            const prevMaxPerUser = Number(detailsHeader.getAttribute('data-max-per-user') || '4');
+            const usedTickets = Number(detailsHeader.getAttribute('data-used-tickets') || '0');
 
             const availableTickets = typeof availableOverride === 'number' ? availableOverride : prevAvail;
             const totalTickets = typeof totalOverride === 'number' ? totalOverride : prevTotal;
             const isOpen = typeof isOpenOverride === 'boolean' ? isOpenOverride : prevOpen;
+            const maxPerUser = typeof maxPerUserOverride === 'number' ? maxPerUserOverride : prevMaxPerUser;
 
             detailsHeader.setAttribute('data-available-tickets', String(availableTickets));
             detailsHeader.setAttribute('data-total-tickets', String(totalTickets));
             detailsHeader.setAttribute('data-is-open', isOpen ? 'true' : 'false');
+            detailsHeader.setAttribute('data-max-per-user', String(maxPerUser));
 
             const ui = getEventPresentation(availableTickets, totalTickets, isOpen, true);
+            const isLockedBuy = maxPerUser <= 0;
+            const remainingAllowance = Math.max(0, maxPerUser - usedTickets);
+            const isQuotaExhausted = !isLockedBuy && Boolean(hubToken) && remainingAllowance === 0;
 
             const badge = document.querySelector('[data-details-stock-badge]');
             if (badge) {
@@ -278,14 +312,25 @@ document.addEventListener('DOMContentLoaded', () => {
                 progress.style.backgroundColor = ui.barColor;
             }
 
+            const quotaText = document.querySelector('[data-details-quota-text]');
+            if (quotaText) {
+                quotaText.innerHTML = `Hạn mức sự kiện: Đã đặt/giữ <strong>${usedTickets} / ${maxPerUser}</strong> vé (còn đặt thêm tối đa <strong>${remainingAllowance}</strong> vé).`;
+            }
+
             const closedPanel = document.querySelector('[data-details-closed-panel]');
             const soldPanel = document.querySelector('[data-details-soldout-panel]');
+            const lockedPanel = document.querySelector('[data-details-locked-panel]');
+            const loginPanel = document.querySelector('[data-details-login-panel]');
+            const exhaustedPanel = document.querySelector('[data-details-exhausted-panel]');
             const detailsForm = document.querySelector('[data-details-book-form]');
             if (closedPanel) closedPanel.classList.toggle('d-none', !ui.isClosed);
             if (soldPanel) soldPanel.classList.toggle('d-none', ui.isClosed || !ui.isSoldOut);
-            if (detailsForm) detailsForm.classList.toggle('d-none', ui.isClosed || ui.isSoldOut);
+            if (lockedPanel) lockedPanel.classList.toggle('d-none', ui.isClosed || ui.isSoldOut || !isLockedBuy);
+            if (loginPanel) loginPanel.classList.toggle('d-none', ui.isClosed || ui.isSoldOut || isLockedBuy);
+            if (exhaustedPanel) exhaustedPanel.classList.toggle('d-none', ui.isClosed || ui.isSoldOut || isLockedBuy || !isQuotaExhausted);
+            if (detailsForm) detailsForm.classList.toggle('d-none', ui.isClosed || ui.isSoldOut || isLockedBuy || isQuotaExhausted);
 
-            const maxAllowed = Math.min(10, Math.max(1, availableTickets));
+            const maxAllowed = Math.min(Math.max(1, availableTickets), Math.max(1, remainingAllowance));
             const qtyLabel = document.querySelector('[data-details-qty-label]');
             if (qtyLabel) qtyLabel.textContent = `Số lượng vé (tối đa ${maxAllowed})`;
             if (qtyInput) {
@@ -318,16 +363,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (hubUrl && typeof signalR !== 'undefined') {
         const connection = new signalR.HubConnectionBuilder()
-            .withUrl(hubUrl)
+            .withUrl(hubUrl, hubToken ? { accessTokenFactory: () => hubToken } : {})
             .withAutomaticReconnect([0, 1500, 3000, 5000])
             .build();
 
         connection.on('InventoryUpdated', (eventId, availableTickets, totalTickets) => {
-            syncEventVisuals(eventId, availableTickets, totalTickets, undefined);
+            syncEventVisuals(eventId, availableTickets, totalTickets, undefined, undefined);
         });
 
         connection.on('EventSaleStatusUpdated', (eventId, isOpen) => {
-            syncEventVisuals(eventId, undefined, undefined, Boolean(isOpen));
+            syncEventVisuals(eventId, undefined, undefined, Boolean(isOpen), undefined);
+        });
+
+        connection.on('EventPolicyUpdated', (eventId, isOpen, maxTicketsPerUser) => {
+            syncEventVisuals(eventId, undefined, undefined, Boolean(isOpen), Number(maxTicketsPerUser));
         });
 
         connection.on('BookingStatusUpdated', (bookingId, _eventId, _userId, status) => {
@@ -393,6 +442,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const dateInput = document.getElementById('adminEventDateInput');
         const ticketsInput = document.getElementById('adminEventTicketsInput');
         const priceInput = document.getElementById('adminEventPriceInput');
+        const limitInput = document.getElementById('adminEventLimitInput');
         const openSwitch = document.getElementById('adminEventOpenSwitch');
         const presetSelect = document.getElementById('adminImagePresetSelect');
         const imgUrlInput = document.getElementById('adminImageUrlInput');
@@ -443,6 +493,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (dateInput) dateInput.value = dateInput.dataset.defaultDate || '';
                 if (ticketsInput) ticketsInput.value = '50';
                 if (priceInput) priceInput.value = '150000';
+                if (limitInput) limitInput.value = '4';
                 if (openSwitch) openSwitch.checked = true;
                 const defaultImg = imgUrlInput?.dataset.defaultImg || '/images/events/concert-stage.jpg';
                 if (imgUrlInput) imgUrlInput.value = defaultImg;
@@ -464,6 +515,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (dateInput) dateInput.value = btn.getAttribute('data-event-date') || '';
                 if (ticketsInput) ticketsInput.value = btn.getAttribute('data-event-total') || '1';
                 if (priceInput) priceInput.value = btn.getAttribute('data-event-price') || '0';
+                if (limitInput) limitInput.value = btn.getAttribute('data-event-limit') || '4';
                 if (openSwitch) openSwitch.checked = btn.getAttribute('data-event-open') !== 'false';
                 const evImg = btn.getAttribute('data-event-image') || '/images/events/concert-stage.jpg';
                 if (imgUrlInput) imgUrlInput.value = evImg;

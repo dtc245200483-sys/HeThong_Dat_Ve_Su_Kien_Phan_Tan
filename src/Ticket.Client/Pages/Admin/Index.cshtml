@@ -191,6 +191,7 @@
                             <th>Thể loại</th>
                             <th>Vé còn / Tổng</th>
                             <th>Giá vé</th>
+                            <th>Tối đa / khách</th>
                             <th>Mở bán</th>
                             <th class="text-end">Thao tác</th>
                         </tr>
@@ -218,6 +219,28 @@
                                     / @ev.TotalTickets
                                 </td>
                                 <td class="text-nowrap fw-medium">@UiFormatters.FormatPrice(ev.Price)</td>
+                                <td class="text-nowrap">
+                                    <form method="post" asp-page-handler="UpdatePurchaseLimit" class="d-inline-flex align-items-center gap-1" data-admin-limit-form="@ev.Id">
+                                        <input type="hidden" name="id" value="@ev.Id" />
+                                        <input type="hidden" name="EventSearch" value="@Model.EventSearch" />
+                                        <input type="hidden" name="BookingStatus" value="@Model.BookingStatus" />
+                                        <input type="hidden" name="BookingEventId" value="@Model.BookingEventId" />
+                                        <input type="hidden" name="BookingSearch" value="@Model.BookingSearch" />
+                                        <input type="number" name="maxTicketsPerUser" value="@ev.MaxTicketsPerUser"
+                                               min="0" max="50"
+                                               class="form-control form-control-sm text-center fw-semibold" style="width: 64px;"
+                                               data-admin-limit-input="@ev.Id"
+                                               aria-label="Hạn mức vé cho @ev.Title"
+                                               title="0 = khóa quyền mua mới" />
+                                        <button type="submit" class="btn btn-outline-primary btn-sm" data-admin-limit-save="@ev.Id">
+                                            Lưu
+                                        </button>
+                                    </form>
+                                    @if (ev.MaxTicketsPerUser == 0)
+                                    {
+                                        <div class="small text-danger fw-medium mt-1">Đang khóa mua</div>
+                                    }
+                                </td>
                                 <td>
                                     @if (ev.IsOpen)
                                     {
@@ -242,7 +265,8 @@
                                                 data-event-price="@ev.Price.ToString("0.##", CultureInfo.InvariantCulture)"
                                                 data-event-image="@imgUrl"
                                                 data-event-description="@ev.Description"
-                                                data-event-open="@(ev.IsOpen ? "true" : "false")">
+                                                data-event-open="@(ev.IsOpen ? "true" : "false")"
+                                                data-event-limit="@ev.MaxTicketsPerUser">
                                             Sửa
                                         </button>
                                         <form method="post" asp-page-handler="ToggleOpen" class="d-inline">
@@ -268,7 +292,7 @@
     </section>
 
     <!-- 4. All Bookings & CSV Export -->
-    <section class="et-surface p-4" id="adminBookingsSection">
+    <section class="et-surface p-4 mb-4" id="adminBookingsSection">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
             <div>
                 <h2 class="h5 fw-bold mb-0">Danh sách đơn đặt vé (@Model.Bookings.Count)</h2>
@@ -383,6 +407,102 @@
             </div>
         }
     </section>
+
+    <!-- 5. User Accounts & Roles Management -->
+    <section class="et-surface p-4" id="adminUsersSection">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+            <div>
+                <h2 class="h5 fw-bold mb-0">Quản lý tài khoản &amp; Phân quyền (@Model.Users.Count)</h2>
+                <div class="small text-muted">Khóa/mở khóa tài khoản vi phạm hoặc chuyển đổi vai trò Admin / Khách hàng (thu hồi JWT ngay lập tức)</div>
+            </div>
+        </div>
+
+        @if (Model.Users.Count == 0)
+        {
+            <div class="text-muted py-4 text-center">Chưa tải được danh sách tài khoản người dùng.</div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0 small">
+                    <thead class="table-light text-uppercase text-muted">
+                        <tr>
+                            <th>Tài khoản</th>
+                            <th>Số điện thoại</th>
+                            <th>Vai trò</th>
+                            <th>Tổng đơn</th>
+                            <th>Trạng thái</th>
+                            <th class="text-end">Thao tác</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var u in Model.Users)
+                        {
+                            var isSelf = Model.CurrentAdminId == u.Id;
+                            var targetRole = u.Role == "Admin" ? "Customer" : "Admin";
+                            <tr>
+                                <td>
+                                    <div class="fw-semibold text-dark">@u.FullName @(isSelf ? "(Bạn)" : "")</div>
+                                    <div class="text-muted">@u.Email</div>
+                                </td>
+                                <td>@(string.IsNullOrWhiteSpace(u.PhoneNumber) ? "—" : u.PhoneNumber)</td>
+                                <td>
+                                    <span class="badge @(u.Role == "Admin" ? "bg-dark" : "bg-primary")">@u.Role</span>
+                                </td>
+                                <td class="fw-semibold">@u.BookingsCount</td>
+                                <td>
+                                    @if (u.IsLocked)
+                                    {
+                                        <span class="et-status-pill et-status-rejected">Đang khóa</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="et-status-pill et-status-confirmed">Hoạt động</span>
+                                    }
+                                </td>
+                                <td class="text-end text-nowrap">
+                                    @if (!isSelf)
+                                    {
+                                        <div class="d-inline-flex gap-1">
+                                            <form method="post" asp-page-handler="ToggleUserLock" class="d-inline">
+                                                <input type="hidden" name="id" value="@u.Id" />
+                                                <input type="hidden" name="EventSearch" value="@Model.EventSearch" />
+                                                <input type="hidden" name="BookingStatus" value="@Model.BookingStatus" />
+                                                <input type="hidden" name="BookingEventId" value="@Model.BookingEventId" />
+                                                <input type="hidden" name="BookingSearch" value="@Model.BookingSearch" />
+                                                <button type="submit"
+                                                        class="btn btn-sm @(u.IsLocked ? "btn-outline-success" : "btn-outline-danger")"
+                                                        data-admin-user-lock-btn="@u.Email">
+                                                    @(u.IsLocked ? "Mở khóa" : "Khóa")
+                                                </button>
+                                            </form>
+                                            <form method="post" asp-page-handler="ChangeUserRole" class="d-inline">
+                                                <input type="hidden" name="id" value="@u.Id" />
+                                                <input type="hidden" name="role" value="@targetRole" />
+                                                <input type="hidden" name="EventSearch" value="@Model.EventSearch" />
+                                                <input type="hidden" name="BookingStatus" value="@Model.BookingStatus" />
+                                                <input type="hidden" name="BookingEventId" value="@Model.BookingEventId" />
+                                                <input type="hidden" name="BookingSearch" value="@Model.BookingSearch" />
+                                                <button type="submit"
+                                                        class="btn btn-sm btn-outline-secondary"
+                                                        data-admin-user-role-btn="@u.Email">
+                                                    @(u.Role == "Admin" ? "Đổi thành Khách" : "Cấp Admin")
+                                                </button>
+                                            </form>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <span class="text-muted fst-italic">Phiên hiện tại</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
 </div>
 
 <!-- Create / Edit Event Modal -->
@@ -434,17 +554,23 @@
                                    data-default-date="@defaultEventDateStr" />
                         </div>
 
-                        <div class="col-md-4">
+                        <div class="col-md-3">
                             <label class="form-label fw-semibold" for="adminEventTicketsInput">Tổng số vé *</label>
                             <input id="adminEventTicketsInput" name="EventForm.TotalTickets" type="number"
                                    class="form-control" required min="1" max="1000000" value="50" />
                         </div>
-                        <div class="col-md-4">
+                        <div class="col-md-3">
                             <label class="form-label fw-semibold" for="adminEventPriceInput">Giá vé (VNĐ) *</label>
                             <input id="adminEventPriceInput" name="EventForm.Price" type="number"
                                    class="form-control" required min="0" max="1000000000" step="1" value="150000" />
                         </div>
-                        <div class="col-md-4 d-flex align-items-end">
+                        <div class="col-md-3">
+                            <label class="form-label fw-semibold" for="adminEventLimitInput">Tối đa / khách *</label>
+                            <input id="adminEventLimitInput" name="EventForm.MaxTicketsPerUser" type="number"
+                                   class="form-control" required min="0" max="50" value="4"
+                                   title="0 = khóa quyền mua mới của khách" />
+                        </div>
+                        <div class="col-md-3 d-flex align-items-end">
                             <div class="form-check form-switch mb-2">
                                 <input class="form-check-input" type="checkbox" id="adminEventOpenSwitch"
                                        name="EventForm.IsOpen" value="true" checked />

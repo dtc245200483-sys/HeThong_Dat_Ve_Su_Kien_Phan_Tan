@@ -1,0 +1,81 @@
+@page
+@model Ticket.Client.Pages.Account.RegisterModel
+@{
+    ViewData["Title"] = "Đăng ký tài khoản";
+    ViewData["ActiveNav"] = "Register";
+}
+
+<section class="et-page-header">
+    <div class="container">
+        <a class="et-back-link d-inline-flex align-items-center gap-1 mb-2" asp-page="/Index">&larr; Về trang chủ</a>
+        <h1 class="et-page-title mb-1">Tạo tài khoản mới</h1>
+        <p class="et-page-sub mb-0">Đăng ký nhanh để đặt vé sự kiện, theo dõi đơn và quản lý hạn mức cá nhân.</p>
+    </div>
+</section>
+
+<div class="container py-4">
+    <div class="row justify-content-center">
+        <div class="col-md-8 col-lg-6">
+            <div class="et-surface p-4 p-md-5">
+                @if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+                {
+                    <div class="et-alert et-alert-danger mb-3" role="alert">@Model.ErrorMessage</div>
+                }
+
+                <form method="post">
+                    <input type="hidden" asp-for="ReturnUrl" />
+
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold" for="regFullName">Họ và tên *</label>
+                        <input id="regFullName" asp-for="Input.FullName" class="form-control" maxlength="150"
+                               placeholder="VD: Nguyễn Minh Anh" required />
+                        <span asp-validation-for="Input.FullName" class="text-danger small"></span>
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-7">
+                            <label class="form-label fw-semibold" for="regEmail">Email *</label>
+                            <input id="regEmail" asp-for="Input.Email" class="form-control" maxlength="256"
+                                   autocomplete="email" placeholder="name@example.com" required />
+                            <span asp-validation-for="Input.Email" class="text-danger small"></span>
+                        </div>
+                        <div class="col-md-5">
+                            <label class="form-label fw-semibold" for="regPhone">Số điện thoại</label>
+                            <input id="regPhone" asp-for="Input.PhoneNumber" class="form-control" maxlength="20"
+                                   autocomplete="tel" placeholder="09xx xxx xxx" />
+                            <span asp-validation-for="Input.PhoneNumber" class="text-danger small"></span>
+                        </div>
+                    </div>
+
+                    <div class="row g-3 mb-4">
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" for="regPassword">Mật khẩu *</label>
+                            <input id="regPassword" asp-for="Input.Password" type="password" class="form-control"
+                                   minlength="6" autocomplete="new-password" placeholder="Ít nhất 6 ký tự (gồm chữ & số)" required />
+                            <span asp-validation-for="Input.Password" class="text-danger small"></span>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" for="regConfirm">Xác nhận mật khẩu *</label>
+                            <input id="regConfirm" asp-for="Input.ConfirmPassword" type="password" class="form-control"
+                                   minlength="6" autocomplete="new-password" placeholder="Nhập lại mật khẩu..." required />
+                            <span asp-validation-for="Input.ConfirmPassword" class="text-danger small"></span>
+                        </div>
+                    </div>
+
+                    <div class="d-grid mb-3">
+                        <button type="submit" class="btn btn-primary py-2 fw-semibold" id="registerSubmitBtn">
+                            Đăng ký &amp; Đăng nhập
+                        </button>
+                    </div>
+                </form>
+
+                <div class="text-center small text-secondary pt-3 border-top">
+                    Đã có tài khoản?
+                    <a class="fw-semibold text-decoration-none" asp-page="/Account/Login" asp-route-returnUrl="@Model.ReturnUrl">
+                        Đăng nhập
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

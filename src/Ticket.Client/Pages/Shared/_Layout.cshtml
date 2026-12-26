@@ -1,4 +1,15 @@
+@using Microsoft.AspNetCore.Authentication
+@using Microsoft.AspNetCore.Authentication.Cookies
+@using Ticket.Shared.Messaging
 @inject Ticket.Client.Services.TicketApiClient ApiClient
+@{
+    var isAuthenticated = User.Identity?.IsAuthenticated == true;
+    var isAdmin = User.IsInRole(UserRoles.Admin);
+    var displayName = User.Identity?.Name ?? "Tài khoản";
+    var hubToken = isAuthenticated
+        ? await Context.GetTokenAsync(CookieAuthenticationDefaults.AuthenticationScheme, "access_token")
+        : null;
+}
 <!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -13,7 +24,9 @@
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/Ticket.Client.styles.css" asp-append-version="true" />
 </head>
-<body class="d-flex flex-column min-vh-100" data-signalr-hub="@($"{ApiClient.PublicApiBaseUrl}/hubs/tickets")">
+<body class="d-flex flex-column min-vh-100"
+      data-signalr-hub="@($"{ApiClient.PublicApiBaseUrl}/hubs/tickets")"
+      data-signalr-token="@(hubToken ?? string.Empty)">
     <header class="sticky-top">
         <nav class="navbar navbar-expand-lg navbar-dark et-navbar">
             <div class="container">
@@ -48,25 +61,51 @@
                             <a class="nav-link et-nav-pill @(ViewData["ActiveNav"]?.ToString() == "Status" ? "active" : "")"
                                asp-page="/Bookings/Status">Tra cứu đơn</a>
                         </li>
-                        <li class="nav-item">
-                            <a class="nav-link et-nav-pill @(ViewData["ActiveNav"]?.ToString() == "System" ? "active" : "")"
-                               asp-page="/System/Index">Giám sát</a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link et-nav-pill @(ViewData["ActiveNav"]?.ToString() == "Admin" ? "active" : "")"
-                               asp-page="/Admin/Index">Quản trị</a>
-                        </li>
+                        @if (isAdmin)
+                        {
+                            <li class="nav-item">
+                                <a class="nav-link et-nav-pill @(ViewData["ActiveNav"]?.ToString() == "System" ? "active" : "")"
+                                   asp-page="/System/Index">Giám sát</a>
+                            </li>
+                            <li class="nav-item">
+                                <a class="nav-link et-nav-pill @(ViewData["ActiveNav"]?.ToString() == "Admin" ? "active" : "")"
+                                   asp-page="/Admin/Index">Quản trị</a>
+                            </li>
+                        }
                     </ul>
 
-                    <div class="d-flex align-items-center gap-2">
+                    <div class="d-flex flex-wrap align-items-center gap-2">
                         <span class="et-nav-meta" id="etRealtimePill" title="Kết nối SignalR thời gian thực">
                             <span class="et-live-dot" id="etRealtimeDot" style="background: #f59e0b;" aria-hidden="true"></span>
                             <span id="etRealtimeLabel">Đang nối</span>
                         </span>
                         <a class="et-nav-meta" href="@($"{ApiClient.PublicApiBaseUrl}/swagger")" target="_blank" rel="noopener">
                             <span class="et-live-dot" aria-hidden="true"></span>
-                            <span>API Swagger</span>
+                            <span>Swagger</span>
                         </a>
+
+                        @if (isAuthenticated)
+                        {
+                            <a class="et-nav-meta text-decoration-none @(ViewData["ActiveNav"]?.ToString() == "Profile" ? "border-light" : "")"
+                               asp-page="/Account/Profile" id="navAccountProfileLink" title="Hồ sơ tài khoản">
+                                <span class="badge @(isAdmin ? "bg-warning text-dark" : "bg-primary") me-1">@(isAdmin ? "Admin" : "Khách")</span>
+                                <span class="fw-semibold text-white">@displayName</span>
+                            </a>
+                            <form method="post" asp-page="/Account/Logout" class="d-inline">
+                                <button type="submit" class="btn btn-outline-light btn-sm" id="navLogoutBtn" style="border-radius: 999px;">
+                                    Đăng xuất
+                                </button>
+                            </form>
+                        }
+                        else
+                        {
+                            <a class="btn btn-outline-light btn-sm" asp-page="/Account/Login" id="navLoginBtn" style="border-radius: 999px;">
+                                Đăng nhập
+                            </a>
+                            <a class="btn btn-primary btn-sm fw-semibold" asp-page="/Account/Register" id="navRegisterBtn" style="border-radius: 999px;">
+                                Đăng ký
+                            </a>
+                        }
                     </div>
                 </div>
             </div>
@@ -110,8 +149,11 @@
             <span>EventTicket · Hệ thống đặt vé sự kiện phân tán (Đề tài 03)</span>
             <div class="d-flex align-items-center gap-3">
                 <a class="text-decoration-none text-muted" asp-page="/Bookings/Status">Tra cứu đơn</a>
-                <a class="text-decoration-none text-muted" asp-page="/System/Index">Giám sát</a>
-                <a class="text-decoration-none text-muted" asp-page="/Admin/Index">Quản trị</a>
+                @if (isAdmin)
+                {
+                    <a class="text-decoration-none text-muted" asp-page="/System/Index">Giám sát</a>
+                    <a class="text-decoration-none text-muted" asp-page="/Admin/Index">Quản trị</a>
+                }
                 <a class="text-decoration-none text-muted" asp-page="/Privacy">Quy định sử dụng</a>
             </div>
         </div>
