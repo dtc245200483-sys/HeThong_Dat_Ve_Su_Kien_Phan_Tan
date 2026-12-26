@@ -342,18 +342,15 @@
                                         </a>
                                     </div>
                                 }
-                                else if (isQuotaReached)
+                                else
                                 {
-                                    <div class="d-grid @(!isClosed && !isSoldOut && !isLockedBuy ? "" : "d-none")" data-event-quota-full>
+                                    <div class="d-grid @(!isClosed && !isSoldOut && !isLockedBuy && isQuotaReached ? "" : "d-none")" data-event-quota-full>
                                         <button type="button" class="btn btn-outline-secondary btn-sm py-2" disabled>
                                             Đã đạt giới hạn @usedForEvent/@ev.MaxTicketsPerUser vé
                                         </button>
                                     </div>
-                                }
-                                else
-                                {
                                     <form method="post" asp-page-handler="Book"
-                                          class="d-flex gap-2 align-items-center @(!isClosed && !isSoldOut && !isLockedBuy ? "" : "d-none")"
+                                          class="d-flex gap-2 align-items-center @(!isClosed && !isSoldOut && !isLockedBuy && !isQuotaReached ? "" : "d-none")"
                                           data-event-book-form>
                                         <input type="hidden" name="eventId" value="@ev.Id" />
                                         <input type="hidden" name="Search" value="@Model.Search" />

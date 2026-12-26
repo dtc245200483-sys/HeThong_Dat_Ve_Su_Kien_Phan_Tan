@@ -6,7 +6,8 @@ Hệ thống cho phép người dùng tra cứu danh sách sự kiện, xem số
 - Không nghẽn luồng HTTP khi có tải đột biến (API trả ngay `202 Accepted` ở trạng thái `Pending`).
 - Chịu lỗi theo thời gian: Worker tắt tạm thời không làm mất yêu cầu (hàng đợi bền vững giữ lại); RabbitMQ tắt tạm thời không làm mất đơn (`OutboxMessages` giữ lại kèm khóa `UPDLOCK, READPAST` cho đa instance API).
 - Mở rộng độc lập: Có thể tăng số lượng `Booking.Worker` (`--scale booking-worker=3`) theo mô hình *Competing Consumers* mà không cần sửa `Ticket.Api`.
-- Phát tán sự kiện bất đồng bộ (*Pub/Sub*): Sau khi đơn chuyển `Confirmed`, `Rejected` hoặc `Cancelled`, `BookingOutcomeEvent` đi qua Fanout Exchange `ticketing.events` tới đồng thời `Audit.Worker` (ghi bảng `AuditLogs`) và `RealtimeNotificationWorker` (đẩy SignalR tới mọi trình duyệt đang mở).
+- Phát tán sự kiện bất đồng bộ (*Pub/Sub*): Sau khi đơn chuyển `Confirmed`, `Rejected` hoặc `Cancelled`, `BookingOutcomeEvent` đi qua Fanout Exchange `ticketing.events` tới đồng thời `Audit.Worker` (ghi bảng `AuditLogs`) và `RealtimeNotificationWorker` (đẩy tồn kho công khai tới mọi trình duyệt và chuyển kết quả đơn `BookingStatusUpdated` riêng tới chủ đơn & nhóm `Admins`).
+- Bảo mật & Giới hạn vé theo sự kiện: `Ticket.Api` sử dụng **ASP.NET Core Identity + JWT Bearer** (`Customer` / `Admin`), chặn đặt thay người khác, kiểm tra quyền sở hữu đơn/tài khoản, giới hạn mặc định **4 vé/tài khoản/sự kiện** (`MaxTicketsPerUser`, Admin chỉnh được `0..50` cho từng sự kiện) và bảo vệ 2 lớp tại API lẫn `Booking.Worker`.
 
 ### Sơ đồ kiến trúc tổng thể
 
@@ -34,7 +35,7 @@ flowchart LR
 
 ## 2. Thiết kế cơ sở dữ liệu (ERD)
 
-Cơ sở dữ liệu sử dụng **SQL Server 2022** quản lý bằng **EF Core Migrations** (`InitialCreate`, `AddAuditLogsAndOutboxStatus`, `AddEventRichFields`), gồm 6 bảng chính trong `TicketingDbContext`:
+Cơ sở dữ liệu sử dụng **SQL Server 2022** quản lý bằng **EF Core Migrations** (`InitialCreate`, `AddAuditLogsAndOutboxStatus`, `AddEventRichFields`, `AddIdentityAndEventQuota`), gồm 6 bảng nghiệp vụ trong `TicketingDbContext` kết hợp hệ bảng chuẩn của ASP.NET Core Identity (`AspNetRoles`, `AspNetUserRoles`, `AspNetRoleClaims`, `AspNetUserClaims`, `AspNetUserLogins`, `AspNetUserTokens`):
 
 ```mermaid
 erDiagram
@@ -53,6 +54,7 @@ erDiagram
         decimal Price
         nvarchar ImageUrl
         bit IsOpen
+        int MaxTicketsPerUser
         rowversion RowVersion
         datetimeoffset CreatedAt
     }
@@ -60,7 +62,11 @@ erDiagram
     Users {
         uniqueidentifier Id PK
         nvarchar FullName
+        nvarchar UserName
         nvarchar Email UK
+        nvarchar PasswordHash
+        nvarchar SecurityStamp
+        datetimeoffset LockoutEnd
         nvarchar PhoneNumber
         datetimeoffset CreatedAt
     }
@@ -127,8 +133,8 @@ sequenceDiagram
     participant Worker as Booking.Worker
     participant Audit as Audit.Worker
 
-    User->>Api: POST /bookings (EventId, UserId, Quantity)
-    Api->>Db: Transaction: INSERT Bookings(Pending) + OutboxMessages
+    User->>Api: POST /bookings (JWT Bearer, EventId, Quantity)
+    Api->>Db: Transaction: Check Quota + INSERT Bookings(Pending) + OutboxMessages
     Db-->>Api: Commit OK
     Api-->>User: 202 Accepted (BookingId, Status=Pending, X-Correlation-Id)
 
@@ -185,17 +191,19 @@ stateDiagram-v2
 ## 6. Kịch bản & Bằng chứng kiểm thử
 
 ### A. Kiểm thử tự động (`dotnet test`)
-- `Ticket.Api.Tests` (**26 tests**): `EventImageCatalog` (`16:9` preset & chặn URL độc hại `/\\`), `GET /events` & `GET /events/paged` (20 sự kiện mẫu, lọc đa tiêu chí theo khu vực/giá/ngày/còn vé, sắp xếp `price_desc`/`tickets_desc`, giới hạn phân trang), `GET /events/{id}`, `GET /users`, `POST /bookings` (bao gồm trả `409 Conflict` khi sự kiện đang đóng bán `IsOpen = false`), `POST /bookings/{id}/cancel` (gồm race condition 2 request hủy đồng thời và cho phép hủy khi sự kiện đóng bán), `/admin/dashboard`, `/admin/events` (`EventDetailDto`, CRUD, chặn `TotalTickets < allocated`, kiểm tra biên độ dài/giá khớp schema), `PATCH /admin/events/{id}/toggle-open`, `/admin/bookings` & `/admin/bookings/export` (CSV UTF-8 BOM chống CSV Injection), SignalR `/hubs/tickets/negotiate`, `/system/*`, `/health`, và `OutboxPublisherWorker`.
-- `Booking.Worker.Tests` (**12 tests**): `BookingProcessor` (đủ vé, hết vé, từ chối an toàn khi sự kiện `IsOpen = false`, trùng `MessageId`, race 2 luồng, **stress test 100 request đồng thời tranh 5 vé**, tạo `BookingOutcomeEvent` outbox), `DeliveryRetryHelper`, `WorkerHealthCheck`.
+- `Ticket.Api.Tests` (**29 tests**): `EventImageCatalog`, `GET /events` & `GET /events/paged`, `GET /events/{id}`, `/auth/*` (đăng ký, đăng nhập, quên/đặt lại mật khẩu, hồ sơ, đổi mật khẩu, thu hồi JWT qua `SecurityStamp`), RBAC (`Customer` gọi `/admin/*`, `/users` hoặc `/system/*` bị trả `403`, xem/hủy đơn người khác bị trả `403`, nặc danh `401`), giới hạn **4 vé/tài khoản/sự kiện** và Admin chỉnh `MaxTicketsPerUser` (`6` và `0` khóa mua), Admin khóa/mở và đổi vai trò + tự bảo vệ tài khoản Admin hiện tại (`400`), `POST /bookings` & `POST /bookings/{id}/cancel` (gồm concurrency race), `/admin/dashboard`, `/admin/events`, `PATCH /admin/events/{id}/toggle-open`, `PATCH /admin/events/{id}/purchase-limit`, `/admin/bookings/export` (CSV UTF-8 BOM), SignalR `/hubs/tickets/negotiate`, `/system/*`, `/health`, và `OutboxPublisherWorker`.
+- `Booking.Worker.Tests` (**14 tests**): `BookingProcessor` (đủ vé, hết vé, từ chối khi `IsOpen = false`, từ chối vượt `MaxTicketsPerUser` và `MaxTicketsPerUser = 0`, trùng `MessageId`, race 2 luồng, **stress test 100 request đồng thời tranh 5 vé**, tạo `BookingOutcomeEvent` outbox), `DeliveryRetryHelper`, `WorkerHealthCheck`.
 - `Audit.Worker.Tests` (**5 tests**): Ghi `AuditLogs` cho `Confirmed` / `Rejected` / `Cancelled`, idempotency chống trùng `MessageId`, và `AuditRetryHelper` Delayed Retry TTL+DLX (`audit.booking.events.retry`).
 
 ### B. Kiểm thử phân tán trực tiếp trên Docker (`tests/verify-distributed-resilience.ps1`)
+- Đăng nhập Admin JWT (`POST /auth/login`) xác minh `/admin/dashboard` & `/system/overview` và đăng ký **100 tài khoản khách hàng JWT thật** qua `POST /auth/register`:
 1. **100 request HTTP đồng thời tranh 10 vé**: `Confirmed = 10`, `Rejected = 90`, `AvailableTickets = 0`, `AuditLogs = 100`.
 2. **Tắt `booking-worker` -> gửi 3 đơn -> bật lại**: 3 message nằm an toàn trong queue `booking.requests`; khi worker bật lại cả 3 đơn chuyển `Confirmed` (`AvailableTickets: 10 -> 4`), không mất đơn.
 3. **Tắt `rabbitmq` -> gửi đơn qua API -> bật lại**: API vẫn trả `202 Accepted`, `OutboxMessages` lưu tạm với `PublishedAt = NULL`; khi RabbitMQ bật lại Outbox đẩy bù và đơn chuyển `Confirmed`.
 4. **Scale `booking-worker=3`**: Cả 3 worker containers ở trạng thái `healthy` và log ghi nhận chia tải message giữa 3 worker instances (`prefetch = 1`).
 
 ### C. Kiểm thử UI End-to-End trực tiếp trên Edge (`bsk` / BrowserSkill)
-- **Trang chủ (`/`)**: Toàn bộ ảnh bìa `16:9` tải hoàn tất `800×450`, lọc khu vực + khoảng giá + sắp xếp + chỉ xem sự kiện còn vé & đang mở bán, phân trang 1–4, đặt vé trực tiếp trên thẻ và kiểm tra hiển thị responsive `390×844` không tràn ngang (`scrollWidth === innerWidth === 390`).
-- **Trang Quản trị (`/Admin`)**: KPI doanh thu/tỉ lệ lấp đầy, biểu đồ trạng thái & Top 5 sự kiện, thêm mới sự kiện + chọn ảnh mẫu/xem trước `16:9`, mở modal Sửa kiểm tra nạp đúng mô tả & cập nhật số lượng vé, tải CSV có UTF-8 BOM (`[239, 187, 191]`), tìm kiếm/lọc đơn.
+- **Trang chủ (`/`) & Chi tiết (`/Events/Details/{id}`)**: Toàn bộ ảnh bìa `16:9` tải hoàn tất `800×450`, bỏ dropdown chọn user, lọc đa tiêu chí, phân trang 1–4, hiển thị nút `Đăng nhập để đặt vé` khi nặc danh, đặt cộng dồn đạt trần `4/4` vé (`Tự khóa nút đặt`) và khôi phục suất sau khi hủy vé; kiểm tra responsive `390×844` (`scrollWidth === innerWidth === 390`).
+- **Tài khoản & Phân quyền (`/Account/*`, `/Bookings/*`)**: Đăng ký mới, hồ sơ cá nhân (`/Account/Profile`), quên & đặt lại mật khẩu (`/Account/ForgotPassword` -> `/Account/ResetPassword`), đăng xuất `POST`, và kiểm tra `Customer` truy cập `/Admin` bị chặn chuyển về `/Account/AccessDenied`.
+- **Trang Quản trị (`/Admin`) & Giám sát (`/System`)**: KPI doanh thu/lấp đầy, biểu đồ trạng thái & Top 5 sự kiện, thêm/sửa sự kiện + ảnh `16:9`, chỉnh hạn mức `Tối đa / khách` (`0` khóa mua và khôi phục `4`), khóa/mở tài khoản & đổi vai trò người dùng, xuất CSV UTF-8 BOM, xem DLQ & AuditLogs.
 - **Đồng bộ SignalR 2 tab**: Từ Tab `/Admin` nhấn **Đóng bán** -> Tab `/Events/Details/{id}` tự khóa form đặt vé ngay lập tức (`Tạm đóng bán`); nhấn **Mở bán** -> Tab chi tiết tự mở lại và đặt vé thành công; sau đó xác nhận hủy vé qua modal `#etConfirmModal`.

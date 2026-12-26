@@ -48,6 +48,14 @@ public class StatusModel(TicketApiClient apiClient) : PageModel
     public async Task<IActionResult> OnGetJsonAsync(Guid id, CancellationToken ct)
     {
         var result = await apiClient.GetBookingByIdAsync(id, ct);
+        if (result.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            return new JsonResult(new { error = "Phiên đăng nhập đã hết hạn." })
+            {
+                StatusCode = StatusCodes.Status401Unauthorized
+            };
+        }
+
         if (!result.IsSuccess || result.Data is null)
         {
             return NotFound(new { error = result.ErrorMessage ?? "Not found" });
@@ -59,6 +67,15 @@ public class StatusModel(TicketApiClient apiClient) : PageModel
     public async Task<IActionResult> OnPostCancelAsync(Guid id, CancellationToken ct)
     {
         var result = await apiClient.CancelBookingAsync(id, ct);
+        var authRedirect = await AuthSessionHelper.HandleAuthFailureAsync(
+            this,
+            result.StatusCode,
+            Url.Page("/Bookings/Status", new { id }));
+        if (authRedirect is not null)
+        {
+            return authRedirect;
+        }
+
         if (!result.IsSuccess)
         {
             TempData["ErrorMessage"] = result.ErrorMessage ?? "Không thể hủy vé.";

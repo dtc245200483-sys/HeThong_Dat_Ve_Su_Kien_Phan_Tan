@@ -15,6 +15,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.Net.Http
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 Push-Location $RepoRoot
 
@@ -103,7 +104,6 @@ function Invoke-ConcurrentBookings {
         [int]$Quantity = 1
     )
 
-    Add-Type -AssemblyName System.Net.Http
     $http = [System.Net.Http.HttpClient]::new()
     $http.Timeout = [TimeSpan]::FromSeconds(20)
 
@@ -183,11 +183,18 @@ try {
 
     Cleanup-StressData
 
-    # Kiem tra dang nhap Admin JWT va dang ky 100 tai khoan khach hang that qua /auth/register
+    # Kiem tra dang nhap Admin JWT va goi thu /admin/dashboard + /system/overview
     $adminLoginBody = @{ email = "admin@eventticket.local"; password = $AdminPassword } | ConvertTo-Json -Compress
     $adminAuth = Invoke-RestMethod -Method Post -Uri "$ApiBaseUrl/auth/login" -Body $adminLoginBody -ContentType "application/json" -TimeoutSec 10
     if ([string]::IsNullOrWhiteSpace($adminAuth.accessToken) -or $adminAuth.role -ne "Admin") {
         throw "Dang nhap Admin JWT that bai."
+    }
+
+    $adminHeaders = @{ Authorization = "Bearer $($adminAuth.accessToken)" }
+    $dashCheck = Invoke-RestMethod -Method Get -Uri "$ApiBaseUrl/admin/dashboard" -Headers $adminHeaders -TimeoutSec 10
+    $sysCheck = Invoke-RestMethod -Method Get -Uri "$ApiBaseUrl/system/overview" -Headers $adminHeaders -TimeoutSec 10
+    if (-not $sysCheck.databaseHealthy -or $null -eq $dashCheck) {
+        throw "Admin JWT khong doc duoc /admin/dashboard hoac /system/overview."
     }
 
     $seedEventsSql = @"

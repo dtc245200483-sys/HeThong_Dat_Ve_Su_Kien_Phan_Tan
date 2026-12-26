@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Ticket.Api.Auth;
 using Ticket.Shared.DTOs;
@@ -69,7 +70,16 @@ public static class AuthEndpoints
                 CreatedAt = DateTimeOffset.UtcNow
             };
 
-            var createResult = await userManager.CreateAsync(user, req.Password);
+            IdentityResult createResult;
+            try
+            {
+                createResult = await userManager.CreateAsync(user, req.Password);
+            }
+            catch (DbUpdateException)
+            {
+                return Results.Conflict(new { error = "Email này đã được đăng ký tài khoản." });
+            }
+
             if (!createResult.Succeeded)
             {
                 var detail = string.Join("; ", createResult.Errors.Select(e => e.Description));

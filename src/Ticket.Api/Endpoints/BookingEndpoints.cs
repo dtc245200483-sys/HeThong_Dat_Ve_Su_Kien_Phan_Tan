@@ -301,7 +301,7 @@ public static class BookingEndpoints
             var existingMeta = await db.Bookings
                 .AsNoTracking()
                 .Where(b => b.Id == id)
-                .Select(b => new { b.UserId })
+                .Select(b => new { b.UserId, b.EventId })
                 .FirstOrDefaultAsync(ct);
 
             if (existingMeta is null)
@@ -329,6 +329,14 @@ public static class BookingEndpoints
 
                 if (db.Database.IsRelational())
                 {
+                    if (db.Database.IsSqlServer())
+                    {
+                        // Match BookingProcessor lock order (Events -> Bookings) to prevent deadlocks on simultaneous cancel & confirm.
+                        await db.Database.ExecuteSqlInterpolatedAsync(
+                            $"SELECT 1 FROM Events WITH (UPDLOCK) WHERE Id = {existingMeta.EventId}",
+                            ct);
+                    }
+
                     var now = DateTimeOffset.UtcNow;
                     var updatedRows = await db.Bookings
                         .Where(b => b.Id == id && b.Status == BookingStatus.Confirmed)

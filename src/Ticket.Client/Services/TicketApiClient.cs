@@ -434,7 +434,7 @@ public class TicketApiClient(
         return SendGetAsync<List<BookingDetailDto>>($"admin/bookings?{string.Join('&', query)}", ct);
     }
 
-    public async Task<(bool IsSuccess, byte[]? Bytes, string? FileName, string? ErrorMessage)> ExportAdminBookingsCsvAsync(
+    public async Task<(bool IsSuccess, byte[]? Bytes, string? FileName, string? ErrorMessage, HttpStatusCode? StatusCode)> ExportAdminBookingsCsvAsync(
         string? status = null,
         Guid? eventId = null,
         string? search = null,
@@ -455,19 +455,19 @@ public class TicketApiClient(
             if (!response.IsSuccessStatusCode)
             {
                 var raw = await response.Content.ReadAsStringAsync(ct);
-                return (false, null, null, TryExtractError(raw) ?? $"Lỗi HTTP {(int)response.StatusCode}.");
+                return (false, null, null, TryExtractError(raw) ?? $"Lỗi HTTP {(int)response.StatusCode}.", response.StatusCode);
             }
 
             var bytes = await response.Content.ReadAsByteArrayAsync(ct);
             var fileName = response.Content.Headers.ContentDisposition?.FileNameStar
                 ?? response.Content.Headers.ContentDisposition?.FileName?.Trim('"')
                 ?? $"bookings-export-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}.csv";
-            return (true, bytes, fileName, null);
+            return (true, bytes, fileName, null, response.StatusCode);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for CSV export.", ApiBaseUrl);
-            return (false, null, null, $"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
+            return (false, null, null, $"Không kết nối được tới Ticket API ({ApiBaseUrl}).", null);
         }
     }
 

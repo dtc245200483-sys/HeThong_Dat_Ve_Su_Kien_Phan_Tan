@@ -378,7 +378,6 @@ public static class AdminEndpoints
 
         group.MapGet("/users", async (
             TicketingDbContext db,
-            UserManager<User> userManager,
             CancellationToken ct) =>
         {
             var users = await db.Users

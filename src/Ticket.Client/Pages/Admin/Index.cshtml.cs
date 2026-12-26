@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
+using System.Net;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -35,9 +36,20 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
     [BindProperty]
     public EventFormInput EventForm { get; set; } = new();
 
-    public async Task OnGetAsync(CancellationToken ct)
+    public async Task<IActionResult> OnGetAsync(CancellationToken ct)
     {
-        await LoadAdminDataAsync(ct);
+        var authStatus = await LoadAdminDataAsync(ct);
+        var authRedirect = await AuthSessionHelper.HandleAuthFailureAsync(
+            this,
+            authStatus,
+            Url.Page("/Admin/Index", new { EventSearch, BookingStatus, BookingEventId, BookingSearch }),
+            handleForbidden: true);
+        if (authRedirect is not null)
+        {
+            return authRedirect;
+        }
+
+        return Page();
     }
 
     public async Task<IActionResult> OnPostSaveEventAsync(CancellationToken ct)
@@ -74,6 +86,9 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
         if (!EventForm.Id.HasValue || EventForm.Id == Guid.Empty)
         {
             var createResult = await apiClient.CreateAdminEventAsync(request, ct);
+            var createAuth = await AuthSessionHelper.HandleAuthFailureAsync(this, createResult.StatusCode, Url.Page("/Admin/Index"), handleForbidden: true);
+            if (createAuth is not null) return createAuth;
+
             if (!createResult.IsSuccess || createResult.Data is null)
             {
                 TempData["ErrorMessage"] = createResult.ErrorMessage ?? "Không thể tạo sự kiện mới.";
@@ -85,6 +100,9 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
         }
 
         var updateResult = await apiClient.UpdateAdminEventAsync(EventForm.Id.Value, request, ct);
+        var updateAuth = await AuthSessionHelper.HandleAuthFailureAsync(this, updateResult.StatusCode, Url.Page("/Admin/Index"), handleForbidden: true);
+        if (updateAuth is not null) return updateAuth;
+
         if (!updateResult.IsSuccess || updateResult.Data is null)
         {
             TempData["ErrorMessage"] = updateResult.ErrorMessage ?? "Không thể cập nhật thông tin sự kiện.";
@@ -98,6 +116,9 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
     public async Task<IActionResult> OnPostToggleOpenAsync(Guid id, CancellationToken ct)
     {
         var result = await apiClient.ToggleAdminEventOpenAsync(id, ct);
+        var authRedirect = await AuthSessionHelper.HandleAuthFailureAsync(this, result.StatusCode, Url.Page("/Admin/Index"), handleForbidden: true);
+        if (authRedirect is not null) return authRedirect;
+
         if (!result.IsSuccess || result.Data is null)
         {
             TempData["ErrorMessage"] = result.ErrorMessage ?? "Không thể đổi trạng thái mở/đóng bán vé.";
@@ -109,9 +130,18 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
         return RedirectToAdmin();
     }
 
-    public async Task<IActionResult> OnPostUpdatePurchaseLimitAsync(Guid id, int maxTicketsPerUser, CancellationToken ct)
+    public async Task<IActionResult> OnPostUpdatePurchaseLimitAsync(Guid id, int? maxTicketsPerUser, CancellationToken ct)
     {
-        var result = await apiClient.UpdateAdminEventPurchaseLimitAsync(id, maxTicketsPerUser, ct);
+        if (!ModelState.IsValid || !maxTicketsPerUser.HasValue || maxTicketsPerUser.Value is < 0 or > 50)
+        {
+            TempData["ErrorMessage"] = "Giới hạn vé mỗi tài khoản phải nằm trong khoảng 0 đến 50 (0 = khóa mua mới).";
+            return RedirectToAdmin();
+        }
+
+        var result = await apiClient.UpdateAdminEventPurchaseLimitAsync(id, maxTicketsPerUser.Value, ct);
+        var authRedirect = await AuthSessionHelper.HandleAuthFailureAsync(this, result.StatusCode, Url.Page("/Admin/Index"), handleForbidden: true);
+        if (authRedirect is not null) return authRedirect;
+
         if (!result.IsSuccess || result.Data is null)
         {
             TempData["ErrorMessage"] = result.ErrorMessage ?? "Không thể cập nhật hạn mức vé cho sự kiện.";
@@ -127,6 +157,9 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
     public async Task<IActionResult> OnPostToggleUserLockAsync(Guid id, CancellationToken ct)
     {
         var result = await apiClient.ToggleAdminUserLockAsync(id, ct);
+        var authRedirect = await AuthSessionHelper.HandleAuthFailureAsync(this, result.StatusCode, Url.Page("/Admin/Index"), handleForbidden: true);
+        if (authRedirect is not null) return authRedirect;
+
         if (!result.IsSuccess || result.Data is null)
         {
             TempData["ErrorMessage"] = result.ErrorMessage ?? "Không thể cập nhật trạng thái khóa tài khoản.";
@@ -142,6 +175,9 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
     public async Task<IActionResult> OnPostChangeUserRoleAsync(Guid id, string role, CancellationToken ct)
     {
         var result = await apiClient.UpdateAdminUserRoleAsync(id, role, ct);
+        var authRedirect = await AuthSessionHelper.HandleAuthFailureAsync(this, result.StatusCode, Url.Page("/Admin/Index"), handleForbidden: true);
+        if (authRedirect is not null) return authRedirect;
+
         if (!result.IsSuccess || result.Data is null)
         {
             TempData["ErrorMessage"] = result.ErrorMessage ?? "Không thể thay đổi vai trò tài khoản.";
@@ -163,6 +199,9 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
             eventId: bookingEventId,
             search: bookingSearch,
             ct: ct);
+
+        var authRedirect = await AuthSessionHelper.HandleAuthFailureAsync(this, export.StatusCode, Url.Page("/Admin/Index"), handleForbidden: true);
+        if (authRedirect is not null) return authRedirect;
 
         if (!export.IsSuccess || export.Bytes is null)
         {
@@ -187,7 +226,7 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
         BookingSearch
     });
 
-    private async Task LoadAdminDataAsync(CancellationToken ct)
+    private async Task<HttpStatusCode?> LoadAdminDataAsync(CancellationToken ct)
     {
         var dashTask = apiClient.GetAdminDashboardAsync(ct);
         var eventsTask = apiClient.GetAdminEventsAsync(search: EventSearch, ct: ct);
@@ -203,6 +242,20 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
         var usersTask = apiClient.GetAdminUsersAsync(ct);
 
         await Task.WhenAll(dashTask, eventsTask, allEventsTask, bookingsTask, usersTask);
+
+        var authFailure = new[]
+            {
+                dashTask.Result.StatusCode,
+                eventsTask.Result.StatusCode,
+                bookingsTask.Result.StatusCode,
+                usersTask.Result.StatusCode
+            }
+            .FirstOrDefault(s => s is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden);
+
+        if (authFailure is not null)
+        {
+            return authFailure;
+        }
 
         if (dashTask.Result.IsSuccess && dashTask.Result.Data is not null)
         {
@@ -244,6 +297,8 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
         {
             ConnectionWarning ??= usersTask.Result.ErrorMessage;
         }
+
+        return null;
     }
 
     public static string FormatVndExact(decimal amount) =>

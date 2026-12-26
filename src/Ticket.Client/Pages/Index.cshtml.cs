@@ -66,9 +66,17 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
         OnlyAvailable ||
         (!string.IsNullOrWhiteSpace(SortBy) && !string.Equals(SortBy, "date_asc", StringComparison.OrdinalIgnoreCase));
 
-    public async Task OnGetAsync(CancellationToken ct)
+    public async Task<IActionResult> OnGetAsync(CancellationToken ct)
     {
-        await LoadPageDataAsync(ct);
+        var authStatus = await LoadPageDataAsync(ct);
+        if (authStatus == HttpStatusCode.Unauthorized)
+        {
+            await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            TempData["ErrorMessage"] = "Phiên đăng nhập đã hết hạn hoặc bị thu hồi. Vui lòng đăng nhập lại.";
+            return RedirectToPage("/Account/Login", new { returnUrl = Url.Page("/Index", BuildRouteValues()) });
+        }
+
+        return Page();
     }
 
     public async Task<IActionResult> OnPostBookAsync(
@@ -134,7 +142,7 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
         return route;
     }
 
-    private async Task LoadPageDataAsync(CancellationToken ct)
+    private async Task<HttpStatusCode?> LoadPageDataAsync(CancellationToken ct)
     {
         var (minPrice, maxPrice) = ResolvePriceBounds(PriceRange);
         var vnOffset = TimeSpan.FromHours(7);
@@ -207,6 +215,8 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
         {
             MyQuotas = quotasResult.Data;
         }
+
+        return quotasResult.StatusCode;
     }
 
     private static (decimal? MinPrice, decimal? MaxPrice) ResolvePriceBounds(string? priceRange) =>

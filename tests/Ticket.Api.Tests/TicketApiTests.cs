@@ -968,6 +968,91 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
         var afterLockRes = await custClient.PostAsJsonAsync("/bookings", new CreateBookingRequest(SecondEventId, null, 1));
         Assert.True(afterLockRes.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden);
     }
+
+    [Fact]
+    public async Task AuthRecoveryAndProfile_AndUserRoleSelfProtectionAndZeroLimit_EnforcedEndToEnd()
+    {
+        var email = $"flow-{Guid.NewGuid():N}@test.local";
+        var regRes = await _client.PostAsJsonAsync("/auth/register", new RegisterRequest(
+            "Flow Test", email, "0901112223", "FlowPass123!"));
+        Assert.Equal(HttpStatusCode.Created, regRes.StatusCode);
+        var auth1 = await regRes.Content.ReadFromJsonAsync<AuthResponse>();
+        Assert.NotNull(auth1);
+
+        using var userClient1 = _factory.CreateClient();
+        userClient1.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", auth1.AccessToken);
+
+        // Customer blocked from /system/* and self /auth/me works
+        Assert.Equal(HttpStatusCode.Forbidden, (await userClient1.GetAsync("/system/overview")).StatusCode);
+        var meRes = await userClient1.GetFromJsonAsync<UserProfileDto>("/auth/me");
+        Assert.NotNull(meRes);
+        Assert.Equal("Flow Test", meRes.FullName);
+
+        var putMe = await userClient1.PutAsJsonAsync("/auth/me", new UpdateProfileRequest("Flow Updated", "0909998887"));
+        Assert.Equal(HttpStatusCode.OK, putMe.StatusCode);
+        var updatedMe = await putMe.Content.ReadFromJsonAsync<UserProfileDto>();
+        Assert.NotNull(updatedMe);
+        Assert.Equal("Flow Updated", updatedMe.FullName);
+
+        // Forgot & Reset Password invalidates prior JWT (SecurityStamp rotated)
+        var forgotRes = await _client.PostAsJsonAsync("/auth/forgot-password", new ForgotPasswordRequest(email));
+        Assert.Equal(HttpStatusCode.OK, forgotRes.StatusCode);
+        var forgotPayload = await forgotRes.Content.ReadFromJsonAsync<ForgotPasswordResponse>();
+        Assert.NotNull(forgotPayload);
+        Assert.False(string.IsNullOrWhiteSpace(forgotPayload.DemoResetToken));
+
+        var resetRes = await _client.PostAsJsonAsync("/auth/reset-password", new ResetPasswordRequest(
+            email, forgotPayload.DemoResetToken!, "ResetPass456!"));
+        Assert.Equal(HttpStatusCode.OK, resetRes.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await userClient1.GetAsync("/auth/me")).StatusCode);
+
+        // Login with new password then change password
+        using var userClient2 = await CreateAuthenticatedClientAsync(email, "ResetPass456!");
+        var changePassRes = await userClient2.PostAsJsonAsync("/auth/change-password", new ChangePasswordRequest(
+            "ResetPass456!", "FinalPass789!"));
+        Assert.Equal(HttpStatusCode.OK, changePassRes.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await userClient2.GetAsync("/auth/me")).StatusCode);
+
+        // Admin role promotion/demotion, self-protection, and MaxTicketsPerUser == 0 purchase lock
+        using var adminClient = await CreateAuthenticatedClientAsync("admin@eventticket.local", "Admin@Test2026!");
+        var adminSelf = await adminClient.GetFromJsonAsync<UserProfileDto>("/auth/me");
+        Assert.NotNull(adminSelf);
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await adminClient.PatchAsync($"/admin/users/{adminSelf.UserId}/toggle-lock", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await adminClient.PutAsJsonAsync($"/admin/users/{adminSelf.UserId}/role", new UpdateUserRoleRequest("Customer"))).StatusCode);
+
+        using var promotedUserBefore = await CreateAuthenticatedClientAsync(email, "FinalPass789!");
+        var promoteRes = await adminClient.PutAsJsonAsync($"/admin/users/{auth1.UserId}/role", new UpdateUserRoleRequest("Admin"));
+        Assert.Equal(HttpStatusCode.OK, promoteRes.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await promotedUserBefore.GetAsync("/auth/me")).StatusCode);
+
+        using var promotedUserAfter = await CreateAuthenticatedClientAsync(email, "FinalPass789!");
+        Assert.Equal(HttpStatusCode.OK, (await promotedUserAfter.GetAsync("/admin/dashboard")).StatusCode);
+
+        // Restore role back to Customer and verify Admin access revoked immediately
+        var demoteRes = await adminClient.PutAsJsonAsync($"/admin/users/{auth1.UserId}/role", new UpdateUserRoleRequest("Customer"));
+        Assert.Equal(HttpStatusCode.OK, demoteRes.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await promotedUserAfter.GetAsync("/admin/dashboard")).StatusCode);
+
+        // MaxTicketsPerUser = 0 rejects bookings with 409 Conflict
+        using var custAfter = await CreateAuthenticatedClientAsync(email, "FinalPass789!");
+        var zeroLimitRes = await adminClient.PatchAsJsonAsync(
+            $"/admin/events/{SecondEventId}/purchase-limit",
+            new UpdatePurchaseLimitRequest(0));
+        Assert.Equal(HttpStatusCode.OK, zeroLimitRes.StatusCode);
+        try
+        {
+            var blockedBook = await custAfter.PostAsJsonAsync("/bookings", new CreateBookingRequest(SecondEventId, null, 1));
+            Assert.Equal(HttpStatusCode.Conflict, blockedBook.StatusCode);
+        }
+        finally
+        {
+            await adminClient.PatchAsJsonAsync(
+                $"/admin/events/{SecondEventId}/purchase-limit",
+                new UpdatePurchaseLimitRequest(4));
+        }
+    }
 }
 
 public class OutboxPublisherWorkerTests

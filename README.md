@@ -20,11 +20,11 @@ SQL Server 2022 <----------> RabbitMQ
 
 ## Cấu trúc thư mục
 
-- `src/Ticket.Shared`: Entities (`Event` có `ImageUrl`, `IsOpen`; `User`, `Booking`, `OutboxMessage`, `ProcessedMessage`, `AuditLog`), DTOs (`EventSummaryDto`, `EventDetailDto`, `PagedEventsDto`, `UpsertEventRequest`, `AdminDashboardDto`), `EventImageCatalog`, `TicketingDbContext`, EF Core Migrations (`InitialCreate`, `AddAuditLogsAndOutboxStatus`, `AddEventRichFields`), và `RabbitMqTopology` (`ticketing.exchange`, `ticketing.retry`, `ticketing.dlx`, `ticketing.events`).
-- `src/Ticket.Api`: ASP.NET Core Minimal API (`GET /events`, `GET /events/paged`, `GET /events/{id}`, `POST /bookings`, `GET /bookings/{id}`, `GET /users/{userId}/bookings`, `POST /bookings/{id}/cancel`), `/admin/*` (dashboard KPI SQL aggregation, Event CRUD kèm retry `DbUpdateConcurrencyException`, atomic toggle `IsOpen` + SignalR `EventSaleStatusUpdated`, tra cứu & xuất CSV UTF-8 BOM), `/system/*` (overview, DLQ peek/replay, audit logs), SignalR Hub `/hubs/tickets`, `RealtimeNotificationWorker`, `OutboxPublisherWorker` (`UPDLOCK, READPAST`), và `GET /health`.
-- `src/Booking.Worker`: Background Worker tiêu thụ `booking.requests` (`prefetchCount=1`, Manual ACK), trừ vé nguyên tử (`IsOpen && AvailableTickets >= Quantity`) trong ExecutionStrategy Transaction, đẩy Delayed Retry qua `booking.requests.retry` (TTL+DLX) và Dead-Letter Queue (`booking.requests.dlq`), ghi `BookingOutcomeEvent` outbox.
+- `src/Ticket.Shared`: Entities (`Event` có `ImageUrl`, `IsOpen`, `MaxTicketsPerUser`; `User : IdentityUser<Guid>`, `Booking`, `OutboxMessage`, `ProcessedMessage`, `AuditLog`), DTOs (`EventSummaryDto`, `EventDetailDto`, `PagedEventsDto`, `UpsertEventRequest`, `AdminDashboardDto`, `AuthDtos`, `AdminUserDto`), `UserRoles` (`Admin`, `Customer`), `EventImageCatalog`, `TicketingDbContext : IdentityDbContext`, EF Core Migrations (`InitialCreate`, `AddAuditLogsAndOutboxStatus`, `AddEventRichFields`, `AddIdentityAndEventQuota`), và `RabbitMqTopology` (`ticketing.exchange`, `ticketing.retry`, `ticketing.dlx`, `ticketing.events`).
+- `src/Ticket.Api`: ASP.NET Core Minimal API với **ASP.NET Core Identity + JWT Bearer** (`/auth/register`, `/auth/login`, `/auth/forgot-password`, `/auth/reset-password`, `/auth/me`, `/auth/change-password`), xác thực quyền trên API (`Customer` / `Admin`), chống giả danh `UserId` và thu hồi JWT tức thời qua `SecurityStamp`/`LockoutEnd`, tra cứu sự kiện & hạn mức (`/events`, `/events/paged`, `/events/my-quotas`, `/events/{id}/my-quota`), đặt/hủy vé kèm giới hạn tối đa **4 vé/tài khoản/sự kiện** (`POST /bookings`, `GET /bookings/mine`, `GET /bookings/{id}`, `POST /bookings/{id}/cancel`), `/admin/*` (`AdminOnly`: dashboard, CRUD sự kiện, `PATCH /admin/events/{id}/purchase-limit`, quản lý khóa/mở và đổi vai trò người dùng `/admin/users/*`, xuất CSV UTF-8 BOM), `/system/*` (`AdminOnly`: overview, DLQ peek/replay, audit logs), SignalR Hub `/hubs/tickets` (`BookingStatusUpdated` chỉ gửi riêng user chủ đơn & Admin), `RealtimeNotificationWorker`, `OutboxPublisherWorker` (`UPDLOCK, READPAST`), và `GET /health`.
+- `src/Booking.Worker`: Background Worker tiêu thụ `booking.requests` (`prefetchCount=1`, Manual ACK), kiểm tra 2 lớp `IsOpen && MaxTicketsPerUser > 0 && AvailableTickets >= Quantity` và kiểm soát trần `SUM(Confirmed) <= MaxTicketsPerUser` trong Transaction SQL Server (hoàn trả nếu Admin hạ hạn mức đồng thời), đẩy Delayed Retry (`booking.requests.retry`) và Dead-Letter Queue (`booking.requests.dlq`), ghi `BookingOutcomeEvent` outbox.
 - `src/Audit.Worker`: Service thứ 2 lắng nghe `audit.booking.events` (Fanout subscriber), ghi nhật ký kiểm toán vào `AuditLogs` với chống trùng idempotent qua `ProcessedMessages`.
-- `src/Ticket.Client`: Web App Razor Pages + SignalR JS client cục bộ (`wwwroot/lib/signalr/signalr.min.js`) và bộ ảnh chụp `16:9` cục bộ (`wwwroot/images/events/*.jpg`), giao diện khám phá **20 sự kiện mẫu** (lọc theo từ khóa/danh mục/khu vực/mức giá/khoảng ngày/chỉ còn vé & đang mở bán, sắp xếp, phân trang 6/trang), trang Chi tiết, Vé của tôi, Tra cứu đơn, Giám sát (`/System`) và Quản trị (`/Admin`, mở phục vụ demo trước Nhóm 3 Identity).
+- `src/Ticket.Client`: Web App Razor Pages + Cookie Authentication (`EventTicket.Auth`, `BearerTokenHandler`) + SignalR JS client cục bộ (`wwwroot/lib/signalr/signalr.min.js`) và bộ ảnh chụp `16:9` cục bộ (`wwwroot/images/events/*.jpg`), giao diện khám phá **20 sự kiện mẫu** (lọc đa tiêu chí, phân trang 6/trang), các trang tài khoản (`/Account/Login`, `/Account/Register`, `/Account/ForgotPassword`, `/Account/ResetPassword`, `/Account/Profile`, `/Account/Logout` POST, `/Account/AccessDenied`), Chi tiết, Vé của tôi, Tra cứu đơn, Giám sát (`/System`, `Admin`), và Quản trị (`/Admin`, `Admin`, gồm chỉnh hạn mức theo sự kiện & quản lý khóa/vai trò người dùng).
 - `tests/`: Bộ kiểm thử đơn vị + stress concurrency (`Ticket.Api.Tests`, `Booking.Worker.Tests`, `Audit.Worker.Tests`) và script kiểm thử phân tán trực tiếp trên Docker (`tests/verify-distributed-resilience.ps1`).
 - `run/`: `Chay-Web.bat` và `Dung-Web.bat` để bật/tắt nhanh toàn bộ cụm Docker trên Windows.
 
@@ -34,7 +34,7 @@ SQL Server 2022 <----------> RabbitMQ
    ```powershell
    Copy-Item .env.example .env
    ```
-   *(Cập nhật mật khẩu `MSSQL_SA_PASSWORD` và `RABBITMQ_PASS` nếu cần; mật khẩu SA SQL Server yêu cầu tối thiểu 8 ký tự gồm chữ hoa, chữ thường, số và ký tự đặc biệt).*
+   *(Cập nhật mật khẩu `MSSQL_SA_PASSWORD`, `RABBITMQ_PASS`, khóa ký `JWT_SIGNING_KEY` tối thiểu 32 ký tự và mật khẩu seed `SEED_DEMO_PASSWORD`, `SEED_ADMIN_PASSWORD` nếu cần).*
 
 2. Khởi chạy toàn bộ 6 container (`sqlserver`, `rabbitmq`, `ticket-api`, `booking-worker`, `audit-worker`, `ticket-client`):
    ```powershell
@@ -43,9 +43,9 @@ SQL Server 2022 <----------> RabbitMQ
    *(Có thể scale nhiều worker để kiểm tra Competing Consumers: `docker compose up -d --scale booking-worker=3`)*
 
 3. Kiểm tra các cổng và tình trạng dịch vụ:
-   - **Web Giao diện (`Ticket.Client`)**: `http://localhost:5226`
-   - **Quản trị hệ thống (`/Admin`)**: `http://localhost:5226/Admin` *(chế độ mở phục vụ demo trước khi tích hợp Identity ở Nhóm 3)*
-   - **Giám sát hệ thống & DLQ Replay**: `http://localhost:5226/System`
+   - **Web Giao diện (`Ticket.Client`)**: `http://localhost:5226` (Đăng nhập `/Account/Login` hoặc Đăng ký `/Account/Register`; mặc định mỗi tài khoản đặt tối đa 4 vé/sự kiện)
+   - **Quản trị hệ thống (`/Admin`)**: `http://localhost:5226/Admin` *(yêu cầu tài khoản vai trò `Admin`: `admin@eventticket.local`)*
+   - **Giám sát hệ thống & DLQ Replay**: `http://localhost:5226/System` *(yêu cầu vai trò `Admin`)*
    - **Swagger API**: `http://localhost:5000/swagger`
    - **API Health Check**: `http://localhost:5000/health`
    - **RabbitMQ Management UI**: `http://localhost:15672`

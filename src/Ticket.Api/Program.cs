@@ -214,9 +214,9 @@ var app = builder.Build();
 await SeedDatabaseWithRetryAsync(app);
 
 app.UseCors();
+app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseAuthentication();
 app.UseAuthorization();
-app.UseMiddleware<CorrelationIdMiddleware>();
 
 if (app.Configuration.GetValue("Swagger:Enabled", true))
 {

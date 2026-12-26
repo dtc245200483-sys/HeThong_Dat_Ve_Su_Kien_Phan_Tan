@@ -21,7 +21,15 @@ public class DetailsModel(TicketApiClient apiClient) : PageModel
 
     public async Task<IActionResult> OnGetAsync(Guid id, CancellationToken ct)
     {
-        await LoadDataAsync(id, ct);
+        var quotaStatus = await LoadDataAsync(id, ct);
+        if (User.Identity?.IsAuthenticated == true && quotaStatus == HttpStatusCode.Unauthorized)
+        {
+            return (await AuthSessionHelper.HandleAuthFailureAsync(
+                this,
+                HttpStatusCode.Unauthorized,
+                Url.Page("/Events/Details", new { id })))!;
+        }
+
         return Page();
     }
 
@@ -52,7 +60,7 @@ public class DetailsModel(TicketApiClient apiClient) : PageModel
         return RedirectToPage("/Bookings/Status", new { id = result.Data.BookingId });
     }
 
-    private async Task LoadDataAsync(Guid id, CancellationToken ct)
+    private async Task<HttpStatusCode?> LoadDataAsync(Guid id, CancellationToken ct)
     {
         var eventTask = apiClient.GetEventByIdAsync(id, ct);
         var quotaTask = User.Identity?.IsAuthenticated == true
@@ -74,5 +82,7 @@ public class DetailsModel(TicketApiClient apiClient) : PageModel
         {
             MyQuota = quotaTask.Result.Data;
         }
+
+        return quotaTask.Result.StatusCode;
     }
 }

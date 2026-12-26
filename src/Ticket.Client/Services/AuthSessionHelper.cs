@@ -1,12 +1,37 @@
+using System.Net;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 using Ticket.Shared.DTOs;
 
 namespace Ticket.Client.Services;
 
 public static class AuthSessionHelper
 {
+    public static async Task<IActionResult?> HandleAuthFailureAsync(
+        PageModel page,
+        HttpStatusCode? statusCode,
+        string? returnUrl = null,
+        bool handleForbidden = false)
+    {
+        if (statusCode == HttpStatusCode.Unauthorized)
+        {
+            await page.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            page.TempData["ErrorMessage"] = "Phiên đăng nhập đã hết hạn hoặc tài khoản vừa thay đổi quyền/bị khóa. Vui lòng đăng nhập lại.";
+            return string.IsNullOrWhiteSpace(returnUrl)
+                ? page.RedirectToPage("/Account/Login")
+                : page.RedirectToPage("/Account/Login", new { returnUrl });
+        }
+
+        if (handleForbidden && statusCode == HttpStatusCode.Forbidden)
+        {
+            return page.RedirectToPage("/Account/AccessDenied");
+        }
+
+        return null;
+    }
     public static async Task SignInAsync(HttpContext httpContext, AuthResponse auth)
     {
         var claims = new List<Claim>

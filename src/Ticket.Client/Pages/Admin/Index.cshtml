@@ -227,7 +227,7 @@
                                         <input type="hidden" name="BookingEventId" value="@Model.BookingEventId" />
                                         <input type="hidden" name="BookingSearch" value="@Model.BookingSearch" />
                                         <input type="number" name="maxTicketsPerUser" value="@ev.MaxTicketsPerUser"
-                                               min="0" max="50"
+                                               required min="0" max="50"
                                                class="form-control form-control-sm text-center fw-semibold" style="width: 64px;"
                                                data-admin-limit-input="@ev.Id"
                                                aria-label="Hạn mức vé cho @ev.Title"
@@ -464,7 +464,8 @@
                                     @if (!isSelf)
                                     {
                                         <div class="d-inline-flex gap-1">
-                                            <form method="post" asp-page-handler="ToggleUserLock" class="d-inline">
+                                            <form method="post" asp-page-handler="ToggleUserLock" class="d-inline"
+                                                  data-confirm-message="@(u.IsLocked ? $"Xác nhận mở khóa tài khoản '{u.Email}'?" : $"Xác nhận khóa tài khoản '{u.Email}'? Người dùng sẽ bị thu hồi phiên đăng nhập ngay lập tức.")">
                                                 <input type="hidden" name="id" value="@u.Id" />
                                                 <input type="hidden" name="EventSearch" value="@Model.EventSearch" />
                                                 <input type="hidden" name="BookingStatus" value="@Model.BookingStatus" />
@@ -476,7 +477,8 @@
                                                     @(u.IsLocked ? "Mở khóa" : "Khóa")
                                                 </button>
                                             </form>
-                                            <form method="post" asp-page-handler="ChangeUserRole" class="d-inline">
+                                            <form method="post" asp-page-handler="ChangeUserRole" class="d-inline"
+                                                  data-confirm-message="@(u.Role == "Admin" ? $"Hạ quyền '{u.Email}' xuống Khách hàng?" : $"Cấp quyền Quản trị viên (Admin) cho '{u.Email}'?")">
                                                 <input type="hidden" name="id" value="@u.Id" />
                                                 <input type="hidden" name="role" value="@targetRole" />
                                                 <input type="hidden" name="EventSearch" value="@Model.EventSearch" />
