@@ -179,13 +179,28 @@ public static class DatabaseSeeder
             (DemoUser3Id, "Lê Hoàng Cường", "cuong.lh@ictu.edu.vn", "0912345103", UserRoles.Customer, seedOptions.DemoPassword)
         };
 
-        for (var i = 1; i <= 10; i++)
+        var realisticCustomers = new (string FullName, string Email, string Phone)[]
         {
+            ("Phạm Minh Tuấn", "tuan.pm@ictu.edu.vn", "0912345201"),
+            ("Vũ Thị Thảo", "thao.vt@ictu.edu.vn", "0912345202"),
+            ("Đỗ Quang Huy", "huy.dq@ictu.edu.vn", "0912345203"),
+            ("Bùi Ngọc Linh", "linh.bn@ictu.edu.vn", "0912345204"),
+            ("Hoàng Đức Anh", "anh.hd@ictu.edu.vn", "0912345205"),
+            ("Đặng Thu Trang", "trang.dt@ictu.edu.vn", "0912345206"),
+            ("Ngô Văn Nam", "nam.nv@ictu.edu.vn", "0912345207"),
+            ("Lý Thị Hương", "huong.lt@ictu.edu.vn", "0912345208"),
+            ("Trịnh Công Minh", "minh.tc@ictu.edu.vn", "0912345209"),
+            ("Phan Thanh Hà", "ha.pt@ictu.edu.vn", "0912345210")
+        };
+
+        for (var i = 0; i < realisticCustomers.Length; i++)
+        {
+            var customer = realisticCustomers[i];
             seeds.Add((
-                Guid.Parse($"11111111-1111-1111-1111-1111111112{i:00}"),
-                $"Khách Kiểm Thử {i:00}",
-                $"khach{i:00}@ticknode.local",
-                $"09123452{i:00}",
+                Guid.Parse($"11111111-1111-1111-1111-1111111112{(i + 1):00}"),
+                customer.FullName,
+                customer.Email,
+                customer.Phone,
                 UserRoles.Customer,
                 seedOptions.DemoPassword));
         }

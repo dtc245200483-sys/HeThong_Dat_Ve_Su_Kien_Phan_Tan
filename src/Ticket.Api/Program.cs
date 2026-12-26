@@ -186,6 +186,21 @@ builder.Services.AddSwaggerGen(options =>
         Version = "v1",
         Description = "API tra cứu sự kiện và gửi yêu cầu đặt vé bất đồng bộ."
     });
+
+    options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+    {
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT",
+        In = ParameterLocation.Header,
+        Name = "Authorization",
+        Description = "Dán chuỗi accessToken nhận từ POST /auth/login (không cần gõ thêm chữ Bearer)."
+    });
+
+    options.AddSecurityRequirement(document => new OpenApiSecurityRequirement
+    {
+        [new OpenApiSecuritySchemeReference("Bearer", document)] = []
+    });
 });
 
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();
