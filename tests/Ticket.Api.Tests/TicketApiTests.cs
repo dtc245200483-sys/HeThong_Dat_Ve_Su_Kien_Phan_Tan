@@ -526,6 +526,191 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
         Assert.NotNull(updated);
         Assert.Equal(10, updated.AvailableTickets);
     }
+
+    [Fact]
+    public async Task GetEvents_SupportsLocationPriceDateAvailableFiltersAndSorting()
+    {
+        var filtered = await _client.GetFromJsonAsync<List<EventSummaryDto>>(
+            "/events?location=H%C3%A0%20N%E1%BB%99i&minPrice=100000&maxPrice=500000&onlyAvailable=true&sortBy=price_desc");
+        Assert.NotNull(filtered);
+        Assert.NotEmpty(filtered);
+        Assert.All(filtered, e =>
+        {
+            Assert.Contains("Hà Nội", e.Venue, StringComparison.OrdinalIgnoreCase);
+            Assert.InRange(e.Price, 100000m, 500000m);
+            Assert.True(e.AvailableTickets > 0);
+        });
+        for (var i = 1; i < filtered.Count; i++)
+        {
+            Assert.True(filtered[i - 1].Price >= filtered[i].Price);
+        }
+
+        var paged = await _client.GetFromJsonAsync<PagedEventsDto>("/events/paged?page=2&pageSize=6");
+        Assert.NotNull(paged);
+        Assert.Equal(2, paged.Page);
+        Assert.Equal(6, paged.PageSize);
+        Assert.True(paged.TotalCount >= 20);
+        Assert.Equal(6, paged.Items.Count);
+        Assert.True(paged.Categories.Count >= 5);
+        Assert.True(paged.Locations.Count >= 4);
+
+        var clamped = await _client.GetFromJsonAsync<PagedEventsDto>("/events/paged?page=0&pageSize=999");
+        Assert.NotNull(clamped);
+        Assert.Equal(1, clamped.Page);
+        Assert.Equal(24, clamped.PageSize);
+    }
+
+    [Fact]
+    public async Task AdminEndpoints_CreateUpdateToggleAndRejectInvalidTotalTickets()
+    {
+        var createReq = new UpsertEventRequest(
+            "Test Event CRUD",
+            "Nhà hát Test, Hà Nội",
+            DateTimeOffset.UtcNow.AddDays(40),
+            "Âm nhạc",
+            "Mô tả test CRUD",
+            10,
+            120000m,
+            "/images/events/concert-stage.jpg",
+            true);
+
+        var createRes = await _client.PostAsJsonAsync("/admin/events", createReq);
+        Assert.Equal(HttpStatusCode.Created, createRes.StatusCode);
+        var created = await createRes.Content.ReadFromJsonAsync<EventDetailDto>();
+        Assert.NotNull(created);
+        Assert.Equal("/images/events/concert-stage.jpg", created.ImageUrl);
+        Assert.True(created.IsOpen);
+        Assert.Equal(10, created.AvailableTickets);
+
+        Guid testUserId;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            var entity = await db.Events.FindAsync(created.Id);
+            Assert.NotNull(entity);
+            entity.AvailableTickets = 6; // 4 allocated
+            testUserId = await db.Users.OrderBy(u => u.Id).Select(u => u.Id).FirstAsync();
+            await db.SaveChangesAsync();
+        }
+
+        var invalidUpdateRes = await _client.PutAsJsonAsync(
+            $"/admin/events/{created.Id}",
+            createReq with { TotalTickets = 3 });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidUpdateRes.StatusCode);
+
+        var validUpdateRes = await _client.PutAsJsonAsync(
+            $"/admin/events/{created.Id}",
+            createReq with { TotalTickets = 12, Price = 150000m });
+        Assert.Equal(HttpStatusCode.OK, validUpdateRes.StatusCode);
+        var updated = await validUpdateRes.Content.ReadFromJsonAsync<EventDetailDto>();
+        Assert.NotNull(updated);
+        Assert.Equal(12, updated.TotalTickets);
+        Assert.Equal(8, updated.AvailableTickets);
+        Assert.Equal(150000m, updated.Price);
+
+        var toggleOffRes = await _client.PatchAsync($"/admin/events/{created.Id}/toggle-open", null);
+        Assert.Equal(HttpStatusCode.OK, toggleOffRes.StatusCode);
+        var toggledOff = await toggleOffRes.Content.ReadFromJsonAsync<EventDetailDto>();
+        Assert.NotNull(toggledOff);
+        Assert.False(toggledOff.IsOpen);
+
+        var closedBookRes = await _client.PostAsJsonAsync("/bookings", new CreateBookingRequest(
+            created.Id,
+            testUserId,
+            1));
+        Assert.Equal(HttpStatusCode.Conflict, closedBookRes.StatusCode);
+
+        var toggleOnRes = await _client.PatchAsync($"/admin/events/{created.Id}/toggle-open", null);
+        Assert.Equal(HttpStatusCode.OK, toggleOnRes.StatusCode);
+        var toggledOn = await toggleOnRes.Content.ReadFromJsonAsync<EventDetailDto>();
+        Assert.NotNull(toggledOn);
+        Assert.True(toggledOn.IsOpen);
+    }
+
+    [Fact]
+    public async Task AdminDashboard_AndBookings_AndCsvExport_ProtectAgainstInjectionWithUtf8Bom()
+    {
+        var eventId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var bookingId = Guid.NewGuid();
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            db.Users.Add(new User
+            {
+                Id = userId,
+                FullName = "=CMD()",
+                Email = $"csv-{userId:N}@test.local"
+            });
+            db.Events.Add(new Event
+            {
+                Id = eventId,
+                Title = "+FormulaEvent",
+                Venue = "Đà Nẵng Center, Đà Nẵng",
+                EventDate = DateTimeOffset.UtcNow.AddDays(50),
+                Category = "Concert",
+                Description = "CSV injection check",
+                TotalTickets = 10,
+                AvailableTickets = 8,
+                Price = 100000m,
+                IsOpen = true
+            });
+            db.Bookings.Add(new Booking
+            {
+                Id = bookingId,
+                EventId = eventId,
+                UserId = userId,
+                Quantity = 2,
+                Status = BookingStatus.Confirmed,
+                CorrelationId = "csv-inject-check",
+                RequestedAt = DateTimeOffset.UtcNow,
+                ProcessedAt = DateTimeOffset.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        try
+        {
+            var dash = await _client.GetFromJsonAsync<AdminDashboardDto>("/admin/dashboard");
+            Assert.NotNull(dash);
+            Assert.True(dash.TotalEvents >= 20);
+            Assert.True(dash.ConfirmedBookingsTickets >= 2);
+            Assert.True(dash.TotalEstimatedRevenue >= 200000m);
+            Assert.NotEmpty(dash.TopEvents);
+
+            var bookings = await _client.GetFromJsonAsync<List<BookingDetailDto>>(
+                "/admin/bookings?status=Confirmed&search=csv-inject-check");
+            Assert.NotNull(bookings);
+            var match = Assert.Single(bookings);
+            Assert.Equal("csv-inject-check", match.CorrelationId);
+
+            var csvRes = await _client.GetAsync("/admin/bookings/export?status=Confirmed&search=csv-inject-check");
+            Assert.Equal(HttpStatusCode.OK, csvRes.StatusCode);
+            var bytes = await csvRes.Content.ReadAsByteArrayAsync();
+            Assert.True(bytes.Length > 3);
+            Assert.Equal(0xEF, bytes[0]);
+            Assert.Equal(0xBB, bytes[1]);
+            Assert.Equal(0xBF, bytes[2]);
+
+            var csvText = System.Text.Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+            Assert.Contains("'=CMD()", csvText);
+            Assert.Contains("'+FormulaEvent", csvText);
+            Assert.Contains("csv-inject-check", csvText);
+        }
+        finally
+        {
+            using var cleanupScope = _factory.Services.CreateScope();
+            var cleanupDb = cleanupScope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            var b = await cleanupDb.Bookings.FindAsync(bookingId);
+            if (b is not null) cleanupDb.Bookings.Remove(b);
+            var ev = await cleanupDb.Events.FindAsync(eventId);
+            if (ev is not null) cleanupDb.Events.Remove(ev);
+            var u = await cleanupDb.Users.FindAsync(userId);
+            if (u is not null) cleanupDb.Users.Remove(u);
+            await cleanupDb.SaveChangesAsync();
+        }
+    }
 }
 
 public class OutboxPublisherWorkerTests

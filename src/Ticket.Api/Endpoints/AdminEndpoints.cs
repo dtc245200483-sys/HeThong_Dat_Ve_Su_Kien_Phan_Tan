@@ -1,0 +1,445 @@
+using System.Globalization;
+using System.Text;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
+using Ticket.Api.Hubs;
+using Ticket.Api.Mapping;
+using Ticket.Shared.Data;
+using Ticket.Shared.DTOs;
+using Ticket.Shared.Entities;
+using Ticket.Shared.Messaging;
+
+namespace Ticket.Api.Endpoints;
+
+public static class AdminEndpoints
+{
+    public static IEndpointRouteBuilder MapAdminEndpoints(this IEndpointRouteBuilder app)
+    {
+        var group = app.MapGroup("/admin").WithTags("Admin");
+
+        group.MapGet("/dashboard", async (TicketingDbContext db, CancellationToken ct) =>
+        {
+            var events = await db.Events
+                .AsNoTracking()
+                .Select(e => new
+                {
+                    e.Id,
+                    e.Title,
+                    e.Category,
+                    e.TotalTickets,
+                    e.AvailableTickets,
+                    e.Price,
+                    e.IsOpen
+                })
+                .ToListAsync(ct);
+
+            var bookings = await db.Bookings
+                .AsNoTracking()
+                .Select(b => new { b.EventId, b.Quantity, b.Status })
+                .ToListAsync(ct);
+
+            var pendingBookings = 0;
+            var confirmedBookings = 0;
+            var rejectedBookings = 0;
+            var cancelledBookings = 0;
+            var confirmedByEvent = new Dictionary<Guid, int>();
+
+            foreach (var b in bookings)
+            {
+                switch (b.Status)
+                {
+                    case BookingStatus.Pending:
+                        pendingBookings++;
+                        break;
+                    case BookingStatus.Confirmed:
+                        confirmedBookings++;
+                        confirmedByEvent[b.EventId] = confirmedByEvent.GetValueOrDefault(b.EventId) + b.Quantity;
+                        break;
+                    case BookingStatus.Rejected:
+                        rejectedBookings++;
+                        break;
+                    case BookingStatus.Cancelled:
+                        cancelledBookings++;
+                        break;
+                }
+            }
+
+            var eventStats = events.Select(e =>
+            {
+                var allocated = Math.Max(0, e.TotalTickets - e.AvailableTickets);
+                var fillRate = e.TotalTickets > 0 ? Math.Round(allocated * 100.0 / e.TotalTickets, 1) : 0.0;
+                var confirmedQty = confirmedByEvent.GetValueOrDefault(e.Id, 0);
+                var revenue = confirmedQty * e.Price;
+                return new EventSalesStatDto(
+                    e.Id,
+                    e.Title,
+                    e.Category,
+                    e.TotalTickets,
+                    e.AvailableTickets,
+                    allocated,
+                    fillRate,
+                    confirmedQty,
+                    revenue,
+                    e.IsOpen);
+            }).ToList();
+
+            var totalCapacity = eventStats.Sum(s => s.TotalTickets);
+            var totalAllocated = eventStats.Sum(s => s.AllocatedTickets);
+            var overallFillRate = totalCapacity > 0 ? Math.Round(totalAllocated * 100.0 / totalCapacity, 1) : 0.0;
+
+            var topEvents = eventStats
+                .OrderByDescending(s => s.EstimatedRevenue)
+                .ThenByDescending(s => s.AllocatedTickets)
+                .ThenByDescending(s => s.FillRatePercent)
+                .Take(5)
+                .ToList();
+
+            return Results.Ok(new AdminDashboardDto(
+                TotalEstimatedRevenue: eventStats.Sum(s => s.EstimatedRevenue),
+                ConfirmedBookingsTickets: eventStats.Sum(s => s.ConfirmedBookingsTickets),
+                TotalTicketsAllocated: totalAllocated,
+                TotalTicketsCapacity: totalCapacity,
+                FillRatePercent: overallFillRate,
+                TotalEvents: eventStats.Count,
+                OpenEventsCount: eventStats.Count(s => s.IsOpen),
+                ClosedEventsCount: eventStats.Count(s => !s.IsOpen),
+                TotalBookings: bookings.Count,
+                PendingBookings: pendingBookings,
+                ConfirmedBookings: confirmedBookings,
+                RejectedBookings: rejectedBookings,
+                CancelledBookings: cancelledBookings,
+                TopEvents: topEvents));
+        })
+        .WithName("GetAdminDashboard")
+        .WithSummary("Thống kê doanh thu ước tính, tỉ lệ lấp đầy và trạng thái đơn cho trang quản trị")
+        .Produces<AdminDashboardDto>(StatusCodes.Status200OK);
+
+        group.MapGet("/events", async (
+            TicketingDbContext db,
+            string? search,
+            string? category,
+            bool? isOpen,
+            CancellationToken ct) =>
+        {
+            var query = db.Events.AsNoTracking().AsQueryable();
+
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var keyword = search.Trim().ToLower();
+                query = query.Where(e =>
+                    e.Title.ToLower().Contains(keyword) ||
+                    e.Venue.ToLower().Contains(keyword) ||
+                    e.Category.ToLower().Contains(keyword));
+            }
+
+            if (!string.IsNullOrWhiteSpace(category))
+            {
+                var cat = category.Trim().ToLower();
+                query = query.Where(e => e.Category.ToLower() == cat);
+            }
+
+            if (isOpen.HasValue)
+            {
+                query = query.Where(e => e.IsOpen == isOpen.Value);
+            }
+
+            var events = await query
+                .OrderBy(e => e.EventDate)
+                .ToListAsync(ct);
+
+            return Results.Ok(events.Select(e => e.ToSummaryDto()).ToList());
+        })
+        .WithName("GetAdminEvents")
+        .WithSummary("Lấy danh sách sự kiện kèm trạng thái mở/đóng bán cho trang quản trị")
+        .Produces<List<EventSummaryDto>>(StatusCodes.Status200OK);
+
+        group.MapPost("/events", async (
+            UpsertEventRequest req,
+            TicketingDbContext db,
+            CancellationToken ct) =>
+        {
+            var validation = ValidateUpsertRequest(req);
+            if (!validation.IsValid)
+            {
+                return Results.BadRequest(new { error = validation.ErrorMessage });
+            }
+
+            var ev = new Event
+            {
+                Id = Guid.NewGuid(),
+                Title = req.Title.Trim(),
+                Venue = req.Venue.Trim(),
+                EventDate = req.EventDate,
+                Category = req.Category.Trim(),
+                Description = (req.Description ?? string.Empty).Trim(),
+                TotalTickets = req.TotalTickets,
+                AvailableTickets = req.TotalTickets,
+                Price = req.Price,
+                ImageUrl = validation.ResolvedImageUrl,
+                IsOpen = req.IsOpen,
+                CreatedAt = DateTimeOffset.UtcNow
+            };
+
+            db.Events.Add(ev);
+            await db.SaveChangesAsync(ct);
+
+            return Results.Created($"/events/{ev.Id}", ev.ToDetailDto());
+        })
+        .WithName("CreateAdminEvent")
+        .WithSummary("Tạo sự kiện mới từ trang quản trị")
+        .Produces<EventDetailDto>(StatusCodes.Status201Created)
+        .Produces(StatusCodes.Status400BadRequest);
+
+        group.MapPut("/events/{id:guid}", async (
+            Guid id,
+            UpsertEventRequest req,
+            TicketingDbContext db,
+            IHubContext<TicketHub> hub,
+            CancellationToken ct) =>
+        {
+            var validation = ValidateUpsertRequest(req);
+            if (!validation.IsValid)
+            {
+                return Results.BadRequest(new { error = validation.ErrorMessage });
+            }
+
+            var ev = await db.Events.FirstOrDefaultAsync(e => e.Id == id, ct);
+            if (ev is null)
+            {
+                return Results.NotFound(new { error = $"Không tìm thấy sự kiện với ID '{id}'." });
+            }
+
+            var allocatedTickets = Math.Max(0, ev.TotalTickets - ev.AvailableTickets);
+            if (req.TotalTickets < allocatedTickets)
+            {
+                return Results.BadRequest(new
+                {
+                    error = $"Tổng số vé ({req.TotalTickets}) không được nhỏ hơn số vé đã bán/đang giữ ({allocatedTickets})."
+                });
+            }
+
+            ev.Title = req.Title.Trim();
+            ev.Venue = req.Venue.Trim();
+            ev.EventDate = req.EventDate;
+            ev.Category = req.Category.Trim();
+            ev.Description = (req.Description ?? string.Empty).Trim();
+            ev.TotalTickets = req.TotalTickets;
+            ev.AvailableTickets = req.TotalTickets - allocatedTickets;
+            ev.Price = req.Price;
+            ev.ImageUrl = validation.ResolvedImageUrl;
+            ev.IsOpen = req.IsOpen;
+
+            await db.SaveChangesAsync(ct);
+
+            await BroadcastEventStateAsync(hub, ev, ct);
+            return Results.Ok(ev.ToDetailDto());
+        })
+        .WithName("UpdateAdminEvent")
+        .WithSummary("Cập nhật thông tin sự kiện và phát tín hiệu đồng bộ realtime")
+        .Produces<EventDetailDto>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status404NotFound);
+
+        group.MapPatch("/events/{id:guid}/toggle-open", async (
+            Guid id,
+            TicketingDbContext db,
+            IHubContext<TicketHub> hub,
+            CancellationToken ct) =>
+        {
+            var ev = await db.Events.FirstOrDefaultAsync(e => e.Id == id, ct);
+            if (ev is null)
+            {
+                return Results.NotFound(new { error = $"Không tìm thấy sự kiện với ID '{id}'." });
+            }
+
+            ev.IsOpen = !ev.IsOpen;
+            await db.SaveChangesAsync(ct);
+
+            await hub.Clients.All.SendAsync("EventSaleStatusUpdated", ev.Id, ev.IsOpen, ct);
+            return Results.Ok(ev.ToDetailDto());
+        })
+        .WithName("ToggleAdminEventOpen")
+        .WithSummary("Đóng hoặc mở bán vé sự kiện tức thời")
+        .Produces<EventDetailDto>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status404NotFound);
+
+        group.MapGet("/bookings", async (
+            TicketingDbContext db,
+            string? status,
+            Guid? eventId,
+            string? search,
+            int? take,
+            CancellationToken ct) =>
+        {
+            var limit = Math.Clamp(take ?? 200, 1, 1000);
+            var rows = await BuildBookingsQuery(db, status, eventId, search)
+                .OrderByDescending(b => b.RequestedAt)
+                .Take(limit)
+                .ToListAsync(ct);
+
+            return Results.Ok(rows.Select(b => b.ToDetailDto()).ToList());
+        })
+        .WithName("GetAdminBookings")
+        .WithSummary("Tra cứu danh sách đơn đặt vé toàn hệ thống theo trạng thái, sự kiện hoặc từ khóa")
+        .Produces<List<BookingDetailDto>>(StatusCodes.Status200OK);
+
+        group.MapGet("/bookings/export", async (
+            TicketingDbContext db,
+            string? status,
+            Guid? eventId,
+            string? search,
+            CancellationToken ct) =>
+        {
+            var rows = await BuildBookingsQuery(db, status, eventId, search)
+                .OrderByDescending(b => b.RequestedAt)
+                .Take(5000)
+                .ToListAsync(ct);
+
+            var sb = new StringBuilder();
+            sb.AppendLine("BookingId,CorrelationId,EventTitle,Venue,Category,UserFullName,UserEmail,Quantity,UnitPrice,TotalAmount,Status,RejectionReason,RequestedAt,ProcessedAt");
+
+            foreach (var b in rows)
+            {
+                var unitPrice = b.Event?.Price ?? 0m;
+                var totalAmount = unitPrice * b.Quantity;
+                var row = new[]
+                {
+                    EscapeCsv(b.Id.ToString()),
+                    EscapeCsv(b.CorrelationId),
+                    EscapeCsv(b.Event?.Title ?? string.Empty),
+                    EscapeCsv(b.Event?.Venue ?? string.Empty),
+                    EscapeCsv(b.Event?.Category ?? string.Empty),
+                    EscapeCsv(b.User?.FullName ?? string.Empty),
+                    EscapeCsv(b.User?.Email ?? string.Empty),
+                    b.Quantity.ToString(CultureInfo.InvariantCulture),
+                    unitPrice.ToString("F0", CultureInfo.InvariantCulture),
+                    totalAmount.ToString("F0", CultureInfo.InvariantCulture),
+                    EscapeCsv(b.Status.ToString()),
+                    EscapeCsv(b.RejectionReason ?? string.Empty),
+                    EscapeCsv(b.RequestedAt.ToString("O", CultureInfo.InvariantCulture)),
+                    EscapeCsv(b.ProcessedAt?.ToString("O", CultureInfo.InvariantCulture) ?? string.Empty)
+                };
+                sb.AppendLine(string.Join(',', row));
+            }
+
+            var preamble = Encoding.UTF8.GetPreamble();
+            var contentBytes = Encoding.UTF8.GetBytes(sb.ToString());
+            var payload = new byte[preamble.Length + contentBytes.Length];
+            Buffer.BlockCopy(preamble, 0, payload, 0, preamble.Length);
+            Buffer.BlockCopy(contentBytes, 0, payload, preamble.Length, contentBytes.Length);
+
+            var fileName = $"bookings-export-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}.csv";
+            return Results.File(payload, "text/csv; charset=utf-8", fileName);
+        })
+        .WithName("ExportAdminBookingsCsv")
+        .WithSummary("Xuất báo cáo đơn đặt vé ra CSV (UTF-8 BOM, chống CSV Injection)")
+        .Produces(StatusCodes.Status200OK);
+
+        return app;
+    }
+
+    private static IQueryable<Booking> BuildBookingsQuery(
+        TicketingDbContext db,
+        string? status,
+        Guid? eventId,
+        string? search)
+    {
+        var query = db.Bookings
+            .AsNoTracking()
+            .Include(b => b.Event)
+            .Include(b => b.User)
+            .AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(status) &&
+            Enum.TryParse<BookingStatus>(status.Trim(), ignoreCase: true, out var parsedStatus))
+        {
+            query = query.Where(b => b.Status == parsedStatus);
+        }
+
+        if (eventId.HasValue && eventId.Value != Guid.Empty)
+        {
+            query = query.Where(b => b.EventId == eventId.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var keyword = search.Trim().ToLower();
+            query = query.Where(b =>
+                b.CorrelationId.ToLower().Contains(keyword) ||
+                b.Id.ToString().ToLower().Contains(keyword) ||
+                (b.User != null && (b.User.FullName.ToLower().Contains(keyword) || b.User.Email.ToLower().Contains(keyword))) ||
+                (b.Event != null && b.Event.Title.ToLower().Contains(keyword)));
+        }
+
+        return query;
+    }
+
+    private static async Task BroadcastEventStateAsync(IHubContext<TicketHub> hub, Event ev, CancellationToken ct)
+    {
+        await hub.Clients.All.SendAsync("InventoryUpdated", ev.Id, ev.AvailableTickets, ev.TotalTickets, ct);
+        await hub.Clients.All.SendAsync("EventSaleStatusUpdated", ev.Id, ev.IsOpen, ct);
+    }
+
+    private static (bool IsValid, string? ErrorMessage, string ResolvedImageUrl) ValidateUpsertRequest(UpsertEventRequest req)
+    {
+        if (string.IsNullOrWhiteSpace(req.Title) || req.Title.Trim().Length > 200)
+        {
+            return (false, "Tên sự kiện không được để trống và tối đa 200 ký tự.", string.Empty);
+        }
+
+        if (string.IsNullOrWhiteSpace(req.Venue) || req.Venue.Trim().Length > 300)
+        {
+            return (false, "Địa điểm tổ chức không được để trống và tối đa 300 ký tự.", string.Empty);
+        }
+
+        if (string.IsNullOrWhiteSpace(req.Category) || req.Category.Trim().Length > 100)
+        {
+            return (false, "Thể loại sự kiện không được để trống và tối đa 100 ký tự.", string.Empty);
+        }
+
+        if (req.EventDate == default)
+        {
+            return (false, "Thời gian diễn ra sự kiện không hợp lệ.", string.Empty);
+        }
+
+        if (req.TotalTickets is < 1 or > 1_000_000)
+        {
+            return (false, "Tổng số vé phải nằm trong khoảng từ 1 đến 1.000.000.", string.Empty);
+        }
+
+        if (req.Price < 0)
+        {
+            return (false, "Giá vé không được âm.", string.Empty);
+        }
+
+        if (!string.IsNullOrWhiteSpace(req.ImageUrl))
+        {
+            var normalized = EventImageCatalog.NormalizeSafeUrl(req.ImageUrl);
+            if (normalized is null)
+            {
+                return (false, "Đường dẫn ảnh phải bắt đầu bằng '/', 'https://', hoặc 'http://'.", string.Empty);
+            }
+
+            return (true, null, normalized);
+        }
+
+        var fallback = EventImageCatalog.ResolveFallbackUrl(null, req.Category);
+        return (true, null, fallback);
+    }
+
+    private static string EscapeCsv(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return "\"\"";
+        }
+
+        var trimmed = value.TrimStart();
+        var needsNeutralize =
+            (trimmed.Length > 0 && trimmed[0] is '=' or '+' or '-' or '@') ||
+            value[0] is '\t' or '\r';
+
+        var safe = needsNeutralize ? "'" + value : value;
+        return $"\"{safe.Replace("\"", "\"\"")}\"";
+    }
+}

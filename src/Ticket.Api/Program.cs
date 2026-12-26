@@ -131,6 +131,7 @@ app.MapEventEndpoints();
 app.MapUserEndpoints();
 app.MapBookingEndpoints();
 app.MapSystemEndpoints();
+app.MapAdminEndpoints();
 app.MapHub<TicketHub>("/hubs/tickets");
 
 await app.RunAsync();
