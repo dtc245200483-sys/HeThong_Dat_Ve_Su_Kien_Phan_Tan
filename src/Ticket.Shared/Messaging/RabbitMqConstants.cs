@@ -9,4 +9,8 @@ public static class RabbitMqConstants
     public const string DeadLetterExchange = "ticketing.dlx";
     public const string DeadLetterQueue = "booking.requests.dlq";
     public const string DeadLetterRoutingKey = "booking.requested.dlq";
+
+    public const string BookingRetryExchange = "ticketing.retry";
+    public const string BookingRetryQueue = "booking.requests.retry";
+    public const string BookingRetryRoutingKey = "booking.requested.retry";
 }

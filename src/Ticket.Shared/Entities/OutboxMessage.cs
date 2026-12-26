@@ -23,6 +23,8 @@ public class OutboxMessage
 
     public int RetryCount { get; set; }
 
+    public bool IsFailed { get; set; }
+
     [MaxLength(500)]
     public string? LastError { get; set; }
 }

@@ -243,7 +243,7 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
 
 public class OutboxPublisherWorkerTests
 {
-    private sealed class StubPublisher(bool shouldFail) : IRabbitMqPublisher
+    private sealed class StubPublisher(bool shouldFail = false, Func<Guid, bool>? failPredicate = null) : IRabbitMqPublisher
     {
         public List<Guid> PublishedIds { get; } = [];
 
@@ -255,7 +255,7 @@ public class OutboxPublisherWorkerTests
             string jsonPayload,
             CancellationToken cancellationToken = default)
         {
-            if (shouldFail)
+            if (shouldFail || (failPredicate?.Invoke(messageId) ?? false))
             {
                 throw new InvalidOperationException("RabbitMQ broker unreachable.");
             }
@@ -345,6 +345,78 @@ public class OutboxPublisherWorkerTests
             Assert.Null(saved.PublishedAt);
             Assert.Equal(1, saved.RetryCount);
             Assert.Contains("unreachable", saved.LastError);
+        }
+    }
+
+    [Fact]
+    public async Task PublishPendingBatchAsync_ContinuesBatchAndMarksFailed_AfterMaxRetries()
+    {
+        var dbName = $"OutboxPoison_{Guid.NewGuid():N}";
+        var services = new ServiceCollection()
+            .AddDbContext<TicketingDbContext>(opt => opt.UseInMemoryDatabase(dbName))
+            .BuildServiceProvider();
+
+        var poisonId = Guid.NewGuid();
+        var healthyId = Guid.NewGuid();
+        using (var scope = services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            db.OutboxMessages.AddRange(
+                new OutboxMessage
+                {
+                    Id = poisonId,
+                    EventType = "BookingRequestedEvent",
+                    Payload = "{}",
+                    CorrelationId = "corr-poison",
+                    CreatedAt = DateTimeOffset.UtcNow.AddSeconds(-10),
+                    RetryCount = 9
+                },
+                new OutboxMessage
+                {
+                    Id = healthyId,
+                    EventType = "BookingRequestedEvent",
+                    Payload = "{}",
+                    CorrelationId = "corr-healthy",
+                    CreatedAt = DateTimeOffset.UtcNow,
+                    RetryCount = 0
+                });
+            await db.SaveChangesAsync();
+        }
+
+        var publisher = new StubPublisher(failPredicate: id => id == poisonId);
+        var worker = new OutboxPublisherWorker(
+            services.GetRequiredService<IServiceScopeFactory>(),
+            publisher,
+            NullLogger<OutboxPublisherWorker>.Instance);
+
+        await worker.PublishPendingBatchAsync(CancellationToken.None);
+
+        Assert.Single(publisher.PublishedIds);
+        Assert.Contains(healthyId, publisher.PublishedIds);
+
+        using (var scope = services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            var poison = await db.OutboxMessages.FirstAsync(m => m.Id == poisonId);
+            var healthy = await db.OutboxMessages.FirstAsync(m => m.Id == healthyId);
+
+            Assert.Null(poison.PublishedAt);
+            Assert.Equal(10, poison.RetryCount);
+            Assert.True(poison.IsFailed);
+            Assert.Contains("unreachable", poison.LastError);
+
+            Assert.NotNull(healthy.PublishedAt);
+            Assert.False(healthy.IsFailed);
+        }
+
+        await worker.PublishPendingBatchAsync(CancellationToken.None);
+        Assert.Single(publisher.PublishedIds);
+
+        using (var scope = services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            var poison = await db.OutboxMessages.FirstAsync(m => m.Id == poisonId);
+            Assert.Equal(10, poison.RetryCount);
         }
     }
 }

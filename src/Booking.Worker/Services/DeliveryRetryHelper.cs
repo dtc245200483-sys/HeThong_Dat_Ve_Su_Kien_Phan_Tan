@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using RabbitMQ.Client;
 
@@ -33,7 +34,8 @@ public static class DeliveryRetryHelper
     public static BasicProperties BuildRetryProperties(
         IReadOnlyBasicProperties? source,
         int nextRetryCount,
-        string errorMessage)
+        string errorMessage,
+        int? retryDelayMs = null)
     {
         var headers = source?.Headers is not null
             ? new Dictionary<string, object?>(source.Headers)
@@ -42,7 +44,7 @@ public static class DeliveryRetryHelper
         headers[RetryCountHeader] = nextRetryCount;
         headers[LastErrorHeader] = errorMessage.Length > 300 ? errorMessage[..300] : errorMessage;
 
-        return new BasicProperties
+        var properties = new BasicProperties
         {
             Persistent = true,
             DeliveryMode = DeliveryModes.Persistent,
@@ -52,5 +54,13 @@ public static class DeliveryRetryHelper
             Timestamp = new AmqpTimestamp(DateTimeOffset.UtcNow.ToUnixTimeSeconds()),
             Headers = headers
         };
+
+        if (retryDelayMs.HasValue)
+        {
+            var delayMs = Math.Max(0, retryDelayMs.Value * nextRetryCount);
+            properties.Expiration = delayMs.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return properties;
     }
 }

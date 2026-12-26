@@ -27,6 +27,7 @@ public class BookingConsumerWorker(
         {
             IConnection? connection = null;
             IChannel? channel = null;
+            IChannel? retryChannel = null;
 
             try
             {
@@ -42,6 +43,11 @@ public class BookingConsumerWorker(
 
                 connection = await factory.CreateConnectionAsync(stoppingToken);
                 channel = await connection.CreateChannelAsync(cancellationToken: stoppingToken);
+                retryChannel = await connection.CreateChannelAsync(
+                    new CreateChannelOptions(
+                        publisherConfirmationsEnabled: true,
+                        publisherConfirmationTrackingEnabled: true),
+                    stoppingToken);
 
                 await RabbitMqTopology.DeclareAsync(channel, stoppingToken);
                 await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: 1, global: false, stoppingToken);
@@ -58,7 +64,7 @@ public class BookingConsumerWorker(
                 var consumer = new AsyncEventingBasicConsumer(channel);
                 consumer.ReceivedAsync += async (_, ea) =>
                 {
-                    await HandleDeliveryAsync(channel, ea, stoppingToken);
+                    await HandleDeliveryAsync(channel, retryChannel, ea, stoppingToken);
                 };
 
                 await channel.BasicConsumeAsync(
@@ -91,6 +97,11 @@ public class BookingConsumerWorker(
             {
                 healthState.MarkDisconnected("disposing channel");
 
+                if (retryChannel is not null)
+                {
+                    await retryChannel.DisposeAsync();
+                }
+
                 if (channel is not null)
                 {
                     await channel.DisposeAsync();
@@ -113,6 +124,7 @@ public class BookingConsumerWorker(
 
     private async Task HandleDeliveryAsync(
         IChannel channel,
+        IChannel retryChannel,
         BasicDeliverEventArgs ea,
         CancellationToken stoppingToken)
     {
@@ -163,7 +175,7 @@ public class BookingConsumerWorker(
                 }
                 else
                 {
-                    await RepublishForRetryAsync(channel, ea, retryCount + 1, "Booking not found yet", stoppingToken);
+                    await RepublishForRetryAsync(channel, retryChannel, ea, retryCount + 1, "Booking not found yet", stoppingToken);
                 }
 
                 return;
@@ -186,35 +198,35 @@ public class BookingConsumerWorker(
 
             logger.LogWarning(
                 ex,
-                "Transient error processing Booking {BookingId} (Retry {NextRetry}/{MaxRetries}). Scheduling retry.",
+                "Transient error processing Booking {BookingId} (Retry {NextRetry}/{MaxRetries}). Scheduling delayed retry.",
                 payload.BookingId, retryCount + 1, _workerOptions.MaxRetries);
 
-            await RepublishForRetryAsync(channel, ea, retryCount + 1, ex.Message, stoppingToken);
+            await RepublishForRetryAsync(channel, retryChannel, ea, retryCount + 1, ex.Message, stoppingToken);
         }
     }
 
     private async Task RepublishForRetryAsync(
-        IChannel channel,
+        IChannel consumerChannel,
+        IChannel retryChannel,
         BasicDeliverEventArgs ea,
         int nextRetryCount,
         string errorMessage,
         CancellationToken stoppingToken)
     {
-        if (_workerOptions.RetryDelayMs > 0)
-        {
-            await Task.Delay(_workerOptions.RetryDelayMs * nextRetryCount, stoppingToken);
-        }
+        var retryProps = DeliveryRetryHelper.BuildRetryProperties(
+            ea.BasicProperties,
+            nextRetryCount,
+            errorMessage,
+            _workerOptions.RetryDelayMs);
 
-        var retryProps = DeliveryRetryHelper.BuildRetryProperties(ea.BasicProperties, nextRetryCount, errorMessage);
-
-        await channel.BasicPublishAsync(
-            exchange: RabbitMqConstants.ExchangeName,
-            routingKey: RabbitMqConstants.BookingRoutingKey,
+        await retryChannel.BasicPublishAsync(
+            exchange: RabbitMqConstants.BookingRetryExchange,
+            routingKey: RabbitMqConstants.BookingRetryRoutingKey,
             mandatory: false,
             basicProperties: retryProps,
             body: ea.Body,
             cancellationToken: stoppingToken);
 
-        await channel.BasicAckAsync(ea.DeliveryTag, multiple: false, stoppingToken);
+        await consumerChannel.BasicAckAsync(ea.DeliveryTag, multiple: false, stoppingToken);
     }
 }

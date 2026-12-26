@@ -52,5 +52,32 @@ public static class RabbitMqTopology
             exchange: RabbitMqConstants.ExchangeName,
             routingKey: RabbitMqConstants.BookingRoutingKey,
             cancellationToken: cancellationToken);
+
+        await channel.ExchangeDeclareAsync(
+            exchange: RabbitMqConstants.BookingRetryExchange,
+            type: ExchangeType.Direct,
+            durable: true,
+            autoDelete: false,
+            cancellationToken: cancellationToken);
+
+        var retryQueueArgs = new Dictionary<string, object?>
+        {
+            ["x-dead-letter-exchange"] = RabbitMqConstants.ExchangeName,
+            ["x-dead-letter-routing-key"] = RabbitMqConstants.BookingRoutingKey
+        };
+
+        await channel.QueueDeclareAsync(
+            queue: RabbitMqConstants.BookingRetryQueue,
+            durable: true,
+            exclusive: false,
+            autoDelete: false,
+            arguments: retryQueueArgs,
+            cancellationToken: cancellationToken);
+
+        await channel.QueueBindAsync(
+            queue: RabbitMqConstants.BookingRetryQueue,
+            exchange: RabbitMqConstants.BookingRetryExchange,
+            routingKey: RabbitMqConstants.BookingRetryRoutingKey,
+            cancellationToken: cancellationToken);
     }
 }

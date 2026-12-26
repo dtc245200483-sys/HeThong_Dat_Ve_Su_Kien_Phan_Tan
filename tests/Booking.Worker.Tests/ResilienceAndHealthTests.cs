@@ -61,6 +61,27 @@ public class ResilienceAndHealthTests
     }
 
     [Fact]
+    public void BuildRetryProperties_SetsExpirationForDelayedRetryQueue_WhenDelaySpecified()
+    {
+        var original = new BasicProperties
+        {
+            MessageId = "msg-456",
+            CorrelationId = "corr-def",
+            ContentType = "application/json"
+        };
+
+        var next = DeliveryRetryHelper.BuildRetryProperties(
+            original,
+            nextRetryCount: 2,
+            errorMessage: "Transient timeout",
+            retryDelayMs: 5000);
+
+        Assert.Equal("10000", next.Expiration);
+        Assert.Equal(2, next.Headers![DeliveryRetryHelper.RetryCountHeader]);
+        Assert.Equal("Transient timeout", next.Headers![DeliveryRetryHelper.LastErrorHeader]);
+    }
+
+    [Fact]
     public async Task WorkerHealthCheck_ReflectsRabbitMqAndDatabaseStatus()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
