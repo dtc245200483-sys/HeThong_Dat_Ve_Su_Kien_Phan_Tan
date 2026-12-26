@@ -1,0 +1,156 @@
+@page
+@using Ticket.Client.Services
+@model Ticket.Client.Pages.Bookings.MyBookingsModel
+@{
+    ViewData["Title"] = "Vé của tôi";
+    ViewData["ActiveNav"] = "MyBookings";
+
+    var statuses = new[] { "Pending", "Confirmed", "Rejected", "Cancelled" };
+}
+
+<section class="et-page-header">
+    <div class="container">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div>
+                <h1 class="et-page-title mb-1">Vé của tôi</h1>
+                <p class="et-page-sub mb-0">
+                    Theo dõi lịch sử yêu cầu đặt vé, kiểm tra trạng thái xác nhận và hủy vé khi cần.
+                </p>
+            </div>
+            <a class="btn btn-primary px-3 py-2" asp-page="/Index" asp-route-userId="@Model.UserId">
+                + Khám phá sự kiện
+            </a>
+        </div>
+    </div>
+</section>
+
+<div class="container py-4">
+    <section class="et-toolbar mb-4">
+        <form method="get" class="row g-3 align-items-end">
+            <input type="hidden" name="status" value="@Model.Status" />
+
+            <div class="col-md-6 col-lg-5">
+                <label class="form-label" for="myBookingsUser">Tài khoản người dùng</label>
+                <select id="myBookingsUser" name="userId" class="form-select" onchange="this.form.submit()">
+                    @foreach (var user in Model.Users)
+                    {
+                        <option value="@user.Id" selected="@(Model.UserId == user.Id)">
+                            @user.FullName (@user.Email)
+                        </option>
+                    }
+                </select>
+            </div>
+
+            <div class="col-md-6 col-lg-7">
+                <div class="form-label">Lọc theo trạng thái</div>
+                <div class="et-cat-chips">
+                    <a class="et-cat-chip @(string.IsNullOrWhiteSpace(Model.Status) ? "active" : "")"
+                       asp-page="/Bookings/MyBookings" asp-route-userId="@Model.UserId">
+                        Tất cả
+                    </a>
+                    @foreach (var st in statuses)
+                    {
+                        <a class="et-cat-chip @(Model.Status == st ? "active" : "")"
+                           asp-page="/Bookings/MyBookings" asp-route-userId="@Model.UserId" asp-route-status="@st">
+                            @UiFormatters.GetStatusShortLabel(st)
+                        </a>
+                    }
+                </div>
+            </div>
+        </form>
+    </section>
+
+    @if (!string.IsNullOrWhiteSpace(Model.ConnectionWarning))
+    {
+        <div class="et-alert et-alert-warning mb-4" role="alert">@Model.ConnectionWarning</div>
+    }
+
+    @if (Model.Bookings.Count == 0 && string.IsNullOrWhiteSpace(Model.ConnectionWarning))
+    {
+        <div class="et-surface et-empty-state">
+            <div class="et-empty-icon">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z" />
+                </svg>
+            </div>
+            <h2 class="h5 fw-bold mb-1">Chưa có đơn đặt vé nào</h2>
+            <p class="text-secondary mb-3">Tài khoản này chưa có đơn phù hợp với bộ lọc hiện tại.</p>
+            <a class="btn btn-primary" asp-page="/Index" asp-route-userId="@Model.UserId">Đặt vé sự kiện ngay</a>
+        </div>
+    }
+    else if (Model.Bookings.Count > 0)
+    {
+        <div class="d-flex flex-column gap-3">
+            @foreach (var b in Model.Bookings)
+            {
+                var railClass = b.Status switch
+                {
+                    "Confirmed" => "is-confirmed",
+                    "Pending" => "is-pending",
+                    "Rejected" => "is-rejected",
+                    _ => "is-cancelled"
+                };
+
+                <article class="et-ticket-card">
+                    <div class="et-ticket-rail @railClass"></div>
+
+                    <div class="p-4 flex-grow-1">
+                        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+                            <div>
+                                <h2 class="h5 fw-bold mb-1 text-dark">@b.EventTitle</h2>
+                                <div class="small text-secondary">@b.Venue</div>
+                            </div>
+                            <span class="@UiFormatters.GetStatusBadgeClass(b.Status)">
+                                @UiFormatters.GetStatusShortLabel(b.Status)
+                            </span>
+                        </div>
+
+                        @if (!string.IsNullOrWhiteSpace(b.RejectionReason))
+                        {
+                            <div class="small text-danger fw-medium mt-2">
+                                Lý do từ chối: @b.RejectionReason
+                            </div>
+                        }
+
+                        <div class="d-flex flex-wrap align-items-center gap-3 mt-3 pt-2 small text-muted">
+                            <span><strong>Số lượng:</strong> @b.Quantity vé</span>
+                            <span>·</span>
+                            <span><strong>Đặt lúc:</strong> @($"{b.RequestedAt.ToLocalTime():dd/MM/yyyy HH:mm:ss}")</span>
+                            <span>·</span>
+                            <span class="et-mono-pill" title="@b.CorrelationId">
+                                <span>Trace: @UiFormatters.ShortId(b.CorrelationId, 8)</span>
+                                <button type="button" class="et-copy-btn" data-copy-text="@b.CorrelationId">Chép</button>
+                            </span>
+                        </div>
+                    </div>
+
+                    <div class="et-ticket-stub">
+                        <div>
+                            <div class="et-info-label">Mã đơn vé</div>
+                            <div class="mono-id text-secondary">@UiFormatters.ShortId(b.Id.ToString(), 13)</div>
+                        </div>
+
+                        <div class="d-flex flex-wrap gap-2">
+                            <a class="btn btn-sm btn-outline-primary flex-grow-1"
+                               asp-page="/Bookings/Status" asp-route-id="@b.Id">
+                                Theo dõi
+                            </a>
+                            @if (b.Status == "Confirmed")
+                            {
+                                <form method="post" asp-page-handler="Cancel"
+                                      data-confirm-message="Xác nhận hủy @b.Quantity vé của sự kiện '@b.EventTitle' và hoàn lại số lượng vé về kho?">
+                                    <input type="hidden" name="id" value="@b.Id" />
+                                    <input type="hidden" name="userId" value="@Model.UserId" />
+                                    <input type="hidden" name="status" value="@Model.Status" />
+                                    <button type="submit" class="btn btn-sm btn-outline-danger">
+                                        Hủy vé
+                                    </button>
+                                </form>
+                            }
+                        </div>
+                    </div>
+                </article>
+            }
+        </div>
+    }
+</div>

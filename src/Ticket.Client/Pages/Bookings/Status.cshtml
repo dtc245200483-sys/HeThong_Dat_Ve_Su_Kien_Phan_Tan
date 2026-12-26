@@ -1,0 +1,233 @@
+@page "{id:guid?}"
+@using Ticket.Client.Services
+@model Ticket.Client.Pages.Bookings.StatusModel
+@{
+    ViewData["Title"] = "Tra cứu đơn đặt vé";
+    ViewData["ActiveNav"] = "Status";
+}
+
+<section class="et-page-header">
+    <div class="container">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div>
+                <h1 class="et-page-title mb-1">Tra cứu đơn đặt vé</h1>
+                <p class="et-page-sub mb-0">
+                    Nhập mã đơn đặt vé (UUID) để xem tiến trình tiếp nhận và kết quả xác nhận từ Worker.
+                </p>
+            </div>
+            <a class="btn btn-outline-primary px-3 py-2" asp-page="/Bookings/MyBookings">Xem vé của tôi &rarr;</a>
+        </div>
+    </div>
+</section>
+
+<div class="container py-4">
+    <section class="et-toolbar mb-4">
+        <form method="get" class="row g-2 align-items-end">
+            <div class="col-md-9">
+                <label class="form-label" for="bookingIdInput">Mã đơn đặt vé (Booking ID)</label>
+                <input id="bookingIdInput" name="id" value="@Model.Id" class="form-control mono-id"
+                       placeholder="Ví dụ: 3fa85f64-5717-4562-b3fc-2c963f66afa6" />
+            </div>
+            <div class="col-md-3 d-grid">
+                <button type="submit" class="btn btn-primary">Tra cứu đơn</button>
+            </div>
+        </form>
+    </section>
+
+    @if (!string.IsNullOrWhiteSpace(Model.ErrorNotice))
+    {
+        <div class="et-alert et-alert-warning" role="alert">@Model.ErrorNotice</div>
+    }
+    else if (Model.Booking is null)
+    {
+        <div class="et-surface et-empty-state">
+            <div class="et-empty-icon">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="11" cy="11" r="8" />
+                    <path d="m21 21-4.3-4.3" />
+                </svg>
+            </div>
+            <h2 class="h5 fw-bold mb-1">Nhập mã đơn để bắt đầu tra cứu</h2>
+            <p class="text-secondary mb-3">Bạn cũng có thể mở trực tiếp từ trang "Vé của tôi" để theo dõi từng đơn.</p>
+            <a class="btn btn-primary" asp-page="/Bookings/MyBookings">Đi tới Vé của tôi</a>
+        </div>
+    }
+    else
+    {
+        var b = Model.Booking;
+        var isPending = b.Status == "Pending";
+        var isConfirmed = b.Status == "Confirmed";
+        var isRejected = b.Status == "Rejected";
+        var isCancelled = b.Status == "Cancelled";
+
+        var step2Class = isPending ? "is-active" : "is-done";
+        var step3Class = isConfirmed ? "is-done" : (isRejected || isCancelled) ? "is-failed" : "";
+        var step3Title = isConfirmed
+            ? "Đã giữ vé thành công"
+            : isRejected
+                ? "Đơn bị từ chối"
+                : isCancelled
+                    ? "Đơn đã hủy"
+                    : "Chờ kết quả cuối";
+
+        <div class="et-surface overflow-hidden" id="bookingStatusCard" data-booking-id="@b.Id" data-status="@b.Status">
+            <div class="p-4 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2 bg-white">
+                <div>
+                    <div class="small text-muted mb-1">Mã đơn đặt vé</div>
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <span class="fw-bold mono-id text-dark">@b.Id</span>
+                        <button type="button" class="et-copy-btn" data-copy-text="@b.Id">Chép mã</button>
+                    </div>
+                </div>
+                <span id="statusBadge" class="@UiFormatters.GetStatusBadgeClass(b.Status)">
+                    @UiFormatters.GetStatusLabel(b.Status)
+                </span>
+            </div>
+
+            <div class="p-4">
+                <div class="et-stepper mb-4">
+                    <div class="et-step is-done">
+                        <span class="et-step-num">1</span>
+                        <div>
+                            <div class="fw-semibold small">Tiếp nhận yêu cầu</div>
+                            <div class="text-muted" style="font-size: 0.78rem;">API đã lưu trạng thái chờ</div>
+                        </div>
+                    </div>
+                    <div class="et-step @step2Class">
+                        <span class="et-step-num">2</span>
+                        <div>
+                            <div class="fw-semibold small">Xử lý qua hàng đợi</div>
+                            <div class="text-muted" style="font-size: 0.78rem;">@(isPending ? "Worker đang kiểm tra vé..." : "Worker đã xử lý xong")</div>
+                        </div>
+                    </div>
+                    <div class="et-step @step3Class">
+                        <span class="et-step-num">3</span>
+                        <div>
+                            <div class="fw-semibold small">@step3Title</div>
+                            <div class="text-muted" style="font-size: 0.78rem;">
+                                @(b.ProcessedAt.HasValue ? $"{b.ProcessedAt.Value.ToLocalTime():HH:mm:ss dd/MM}" : "Đang cập nhật...")
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                @if (isPending)
+                {
+                    <div id="pendingAlert" class="et-alert et-alert-info d-flex align-items-center gap-3 mb-4">
+                        <div class="spinner-border spinner-border-sm text-primary" role="status"></div>
+                        <div>
+                            Đơn đang nằm trong hàng đợi <strong>RabbitMQ</strong> để <strong>Booking Worker</strong> trừ vé nguyên tử. Trang sẽ tự làm mới ngay khi có kết quả.
+                        </div>
+                    </div>
+                }
+
+                @if (!string.IsNullOrWhiteSpace(b.RejectionReason))
+                {
+                    <div class="et-alert et-alert-danger mb-4">
+                        <strong>Lý do từ chối:</strong> @b.RejectionReason
+                    </div>
+                }
+
+                <div class="row g-3 mb-4">
+                    <div class="col-md-6">
+                        <div class="et-info-tile">
+                            <div class="et-info-label">Sự kiện</div>
+                            <div class="et-info-value">@b.EventTitle</div>
+                            <div class="small text-muted mt-1">@b.Venue</div>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="et-info-tile">
+                            <div class="et-info-label">Người đặt vé</div>
+                            <div class="et-info-value">@b.UserFullName</div>
+                            <div class="small text-muted mt-1">@b.UserEmail</div>
+                        </div>
+                    </div>
+                    <div class="col-sm-4">
+                        <div class="et-info-tile">
+                            <div class="et-info-label">Số lượng vé</div>
+                            <div class="et-info-value">@b.Quantity vé</div>
+                        </div>
+                    </div>
+                    <div class="col-sm-4">
+                        <div class="et-info-tile">
+                            <div class="et-info-label">Thời gian gửi</div>
+                            <div class="et-info-value">@($"{b.RequestedAt.ToLocalTime():dd/MM/yyyy HH:mm:ss}")</div>
+                        </div>
+                    </div>
+                    <div class="col-sm-4">
+                        <div class="et-info-tile">
+                            <div class="et-info-label">Thời gian xử lý</div>
+                            <div class="et-info-value" id="processedAtText">
+                                @(b.ProcessedAt.HasValue ? $"{b.ProcessedAt.Value.ToLocalTime():dd/MM/yyyy HH:mm:ss}" : "Chưa xử lý")
+                            </div>
+                        </div>
+                    </div>
+                    @if (b.CancelledAt.HasValue)
+                    {
+                        <div class="col-12">
+                            <div class="et-info-tile">
+                                <div class="et-info-label">Thời gian hủy vé</div>
+                                <div class="et-info-value">@($"{b.CancelledAt.Value.ToLocalTime():dd/MM/yyyy HH:mm:ss}")</div>
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-3 border-top">
+                    <span class="small text-muted">Mã truy vết (Correlation ID):</span>
+                    <span class="et-mono-pill">
+                        <span>@b.CorrelationId</span>
+                        <button type="button" class="et-copy-btn" data-copy-text="@b.CorrelationId">Chép</button>
+                    </span>
+                </div>
+            </div>
+
+            <div class="p-4 border-top d-flex justify-content-between align-items-center flex-wrap gap-2" style="background: var(--et-surface-subtle);">
+                <div class="d-flex flex-wrap gap-2">
+                    <a class="btn btn-outline-secondary" asp-page="/Index" asp-route-userId="@b.UserId">&larr; Về trang sự kiện</a>
+                    <a class="btn btn-outline-primary" asp-page="/Bookings/MyBookings" asp-route-userId="@b.UserId">Xem danh sách vé</a>
+                </div>
+
+                @if (isConfirmed)
+                {
+                    <form method="post" asp-page-handler="Cancel" asp-route-id="@b.Id"
+                          data-confirm-message="Xác nhận hủy vé này và hoàn lại @b.Quantity vé về cho sự kiện '@b.EventTitle'?">
+                        <button type="submit" class="btn btn-outline-danger">
+                            Hủy vé
+                        </button>
+                    </form>
+                }
+            </div>
+        </div>
+    }
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            const card = document.getElementById('bookingStatusCard');
+            if (!card) return;
+
+            const bookingId = card.dataset.bookingId;
+            const currentStatus = card.dataset.status;
+
+            if (currentStatus !== 'Pending') return;
+
+            const timer = setInterval(async () => {
+                try {
+                    const response = await fetch(`?handler=Json&id=${bookingId}`, { cache: 'no-store' });
+                    if (!response.ok) return;
+
+                    const data = await response.json();
+                    if (data.status && data.status !== 'Pending') {
+                        clearInterval(timer);
+                        window.location.reload();
+                    }
+                } catch {
+                    // Ignore transient polling errors
+                }
+            }, 1500);
+        })();
+    </script>
+}

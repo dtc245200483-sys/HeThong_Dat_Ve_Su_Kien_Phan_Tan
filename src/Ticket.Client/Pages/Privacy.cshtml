@@ -1,8 +1,51 @@
-﻿@page
+@page
 @model PrivacyModel
 @{
-    ViewData["Title"] = "Privacy Policy";
+    ViewData["Title"] = "Quy định sử dụng";
 }
-<h1>@ViewData["Title"]</h1>
 
-<p>Use this page to detail your site's privacy policy.</p>
+<section class="et-page-header">
+    <div class="container">
+        <h1 class="et-page-title mb-1">Quy định sử dụng &amp; Đặt vé</h1>
+        <p class="et-page-sub mb-0">Nguyên tắc tiếp nhận yêu cầu, giữ vé nguyên tử và hoàn trả vé trong hệ thống.</p>
+    </div>
+</section>
+
+<div class="container py-4">
+    <div class="et-surface p-4">
+        <div class="row g-3">
+            <div class="col-md-6">
+                <div class="et-info-tile">
+                    <div class="et-info-label">1. Tiếp nhận bất đồng bộ</div>
+                    <p class="mb-0 text-secondary">
+                        Mỗi yêu cầu đặt vé được ghi nhận ngay ở trạng thái <strong>Đang xử lý</strong> và đẩy vào hàng đợi RabbitMQ để tránh nghẽn khi nhiều người đặt cùng lúc.
+                    </p>
+                </div>
+            </div>
+            <div class="col-md-6">
+                <div class="et-info-tile">
+                    <div class="et-info-label">2. Trừ vé nguyên tử</div>
+                    <p class="mb-0 text-secondary">
+                        Số lượng vé được trừ an toàn trong giao dịch SQL Server; nếu không đủ vé, đơn chuyển sang trạng thái <strong>Bị từ chối</strong> kèm lý do rõ ràng.
+                    </p>
+                </div>
+            </div>
+            <div class="col-md-6">
+                <div class="et-info-tile">
+                    <div class="et-info-label">3. Chống trùng đơn đang chờ</div>
+                    <p class="mb-0 text-secondary">
+                        Mỗi tài khoản chỉ giữ tối đa một yêu cầu đang chờ xử lý cho cùng một sự kiện nhằm hạn chế đặt lặp khi nhấn liên tiếp.
+                    </p>
+                </div>
+            </div>
+            <div class="col-md-6">
+                <div class="et-info-tile">
+                    <div class="et-info-label">4. Hủy vé &amp; Hoàn kho</div>
+                    <p class="mb-0 text-secondary">
+                        Các đơn <strong>Đã xác nhận</strong> có thể hủy trực tiếp trên giao diện; số vé tương ứng sẽ được hoàn lại ngay cho sự kiện.
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
