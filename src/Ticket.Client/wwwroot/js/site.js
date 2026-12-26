@@ -15,6 +15,24 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    // 0b. Featured 5-event carousel counter & dot sync
+    const featSlideCounter = document.getElementById('tnFeaturedSlideCounter');
+    const featCarouselEl = document.getElementById('featuredEventsCarousel');
+    if (featCarouselEl) {
+        const dots = document.querySelectorAll('.tn-carousel-dot');
+        const totalSlides = dots.length || featCarouselEl.querySelectorAll('.carousel-item').length;
+        featCarouselEl.addEventListener('slide.bs.carousel', (ev) => {
+            const idx = typeof ev.to === 'number' ? ev.to : 0;
+            if (featSlideCounter && totalSlides > 0) {
+                featSlideCounter.textContent = `${idx + 1} / ${totalSlides}`;
+            }
+            dots.forEach((dot, dIdx) => {
+                dot.classList.toggle('active', dIdx === idx);
+                dot.setAttribute('aria-current', dIdx === idx ? 'true' : 'false');
+            });
+        });
+    }
+
     // 1. Copy-to-clipboard buttons for IDs
     document.querySelectorAll('[data-copy-text]').forEach((btn) => {
         btn.addEventListener('click', async () => {
@@ -274,9 +292,11 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
 
-        // Update Featured Strip banner if matching
-        const featBanner = document.querySelector('[data-featured-event]');
-        if (featBanner && (featBanner.getAttribute('data-featured-event') || '').toLowerCase() === normalizedId) {
+        // Update matching Featured Carousel slides if present
+        document.querySelectorAll('[data-featured-event]').forEach((featBanner) => {
+            if ((featBanner.getAttribute('data-featured-event') || '').toLowerCase() !== normalizedId) {
+                return;
+            }
             const prevAvail = Number(featBanner.getAttribute('data-available-tickets') || '0');
             const prevTotal = Number(featBanner.getAttribute('data-total-tickets') || '0');
             const prevOpen = featBanner.getAttribute('data-is-open') !== 'false';
@@ -295,6 +315,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 featBadge.className = `et-status-pill ${ui.stockClass}`;
                 featBadge.textContent = isOpen ? 'Sự kiện nổi bật' : ui.stockText;
             }
+            const featStock = featBanner.querySelector('[data-featured-stock]');
+            if (featStock) {
+                featStock.textContent = isOpen
+                    ? `Còn ${availableTickets}/${totalTickets} vé`
+                    : 'Tạm đóng bán';
+            }
             const featSub = featBanner.querySelector('[data-featured-sub]');
             if (featSub) {
                 const venuePart = (featSub.textContent || '').split('·')[0].trim();
@@ -302,7 +328,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     ? `${venuePart} · Còn ${availableTickets}/${totalTickets} vé`
                     : `${venuePart} · Tạm đóng bán`;
             }
-        }
+        });
 
         // Update Event Details page if matching
         const detailsHeader = document.querySelector('[data-event-details]');

@@ -10,13 +10,124 @@
     var toItem = Model.TotalCount == 0 ? 0 : Math.Min(Model.TotalCount, fromItem + Model.Events.Count - 1);
 }
 
+@if (Model.FeaturedEvents.Count > 0 && !Model.HasActiveFilters && Model.CurrentPage == 1)
+{
+    <section class="tn-featured-section pt-4 pb-3" aria-label="Sự kiện nổi bật">
+        <div class="container">
+            <div class="d-flex align-items-center justify-content-between mb-3 gap-2">
+                <div class="d-flex align-items-center gap-2">
+                    <h2 class="tn-section-heading mb-0">Sự kiện nổi bật</h2>
+                </div>
+                <span class="tn-slide-counter" id="tnFeaturedSlideCounter">1 / @Model.FeaturedEvents.Count</span>
+            </div>
+
+            <div id="featuredEventsCarousel" class="carousel slide tn-hero-carousel" data-bs-ride="carousel" data-bs-interval="6000">
+                <div class="tn-hero-frame">
+                    <div class="carousel-inner">
+                        @for (var idx = 0; idx < Model.FeaturedEvents.Count; idx++)
+                        {
+                            var feat = Model.FeaturedEvents[idx];
+                            var featImg = UiFormatters.ResolveEventImageUrl(feat.ImageUrl, feat.Category);
+                            var featDate = UiFormatters.ToVietnamTime(feat.EventDate);
+                            var featStatus = UiFormatters.GetEventStatusPresentation(feat.IsOpen, feat.AvailableTickets, feat.TotalTickets);
+
+                            <div class="carousel-item @(idx == 0 ? "active" : "")">
+                                <article class="tn-hero-slide"
+                                         data-featured-event="@feat.Id"
+                                         data-available-tickets="@feat.AvailableTickets"
+                                         data-total-tickets="@feat.TotalTickets"
+                                         data-is-open="@(feat.IsOpen ? "true" : "false")">
+                                    <a asp-page="/Events/Details" asp-route-id="@feat.Id" class="tn-hero-media">
+                                        <img src="@featImg" alt="@feat.Title" loading="eager"
+                                             onerror="this.onerror=null;this.src='/images/events/tg-01-beethoven.jpg';" />
+                                    </a>
+
+                                    <div class="tn-hero-info">
+                                        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                                            <span class="tn-hero-pill-hot" data-featured-badge>
+                                                @(feat.IsOpen ? "Sự kiện nổi bật" : featStatus.BadgeText)
+                                            </span>
+                                            <span class="tn-hero-pill-cat">@feat.Category</span>
+                                            <span class="tn-hero-pill-cat" data-featured-stock>
+                                                @(feat.IsOpen ? $"Còn {feat.AvailableTickets}/{feat.TotalTickets} vé" : "Tạm đóng bán")
+                                            </span>
+                                        </div>
+
+                                        <h3 class="tn-hero-title mb-2">
+                                            <a asp-page="/Events/Details" asp-route-id="@feat.Id">@feat.Title</a>
+                                        </h3>
+
+                                        <div class="tn-hero-meta mb-2">
+                                            <div>@($"{featDate:dd/MM/yyyy} · {featDate:HH:mm}")</div>
+                                            <div data-featured-sub>@feat.Venue</div>
+                                        </div>
+
+                                        <p class="tn-hero-desc mb-3">
+                                            @(feat.MaxTicketsPerUser > 0
+                                                ? $"Giới hạn tối đa {feat.MaxTicketsPerUser} vé / tài khoản · Xác nhận nhanh qua hàng đợi phân tán."
+                                                : "Sự kiện hiện đang tạm khóa quyền mua vé mới.")
+                                        </p>
+
+                                        <div class="d-flex align-items-center justify-content-between gap-3 pt-2 border-top border-light border-opacity-10">
+                                            <div>
+                                                <div class="small text-white-50">Giá vé từ</div>
+                                                <div class="tn-hero-price">@UiFormatters.FormatPrice(feat.Price)</div>
+                                            </div>
+                                            <a class="btn tn-hero-cta-btn" asp-page="/Events/Details" asp-route-id="@feat.Id">
+                                                Xem chi tiết &rarr;
+                                            </a>
+                                        </div>
+                                    </div>
+                                </article>
+                            </div>
+                        }
+                    </div>
+                </div>
+
+                @if (Model.FeaturedEvents.Count > 1)
+                {
+                    <button class="tn-carousel-arrow tn-carousel-prev" type="button"
+                            data-bs-target="#featuredEventsCarousel" data-bs-slide="prev"
+                            aria-label="Sự kiện nổi bật trước">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="m15 18-6-6 6-6" />
+                        </svg>
+                    </button>
+                    <button class="tn-carousel-arrow tn-carousel-next" type="button"
+                            data-bs-target="#featuredEventsCarousel" data-bs-slide="next"
+                            aria-label="Sự kiện nổi bật tiếp theo">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="m9 18 6-6-6-6" />
+                        </svg>
+                    </button>
+                }
+            </div>
+
+            @if (Model.FeaturedEvents.Count > 1)
+            {
+                <div class="tn-carousel-dots" role="tablist" aria-label="Chọn sự kiện nổi bật">
+                    @for (var idx = 0; idx < Model.FeaturedEvents.Count; idx++)
+                    {
+                        <button type="button"
+                                class="tn-carousel-dot @(idx == 0 ? "active" : "")"
+                                data-bs-target="#featuredEventsCarousel"
+                                data-bs-slide-to="@idx"
+                                aria-current="@(idx == 0 ? "true" : "false")"
+                                aria-label="Xem sự kiện nổi bật @(idx + 1)"></button>
+                    }
+                </div>
+            }
+        </div>
+    </section>
+}
+
 <section class="et-page-header">
     <div class="container">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
             <div>
                 <h1 class="et-page-title mb-1">Sự kiện đang mở bán</h1>
                 <p class="et-page-sub mb-0">
-                    Khám phá @Model.TotalCatalogEvents sự kiện trên toàn quốc, lọc nhanh theo nhu cầu và đặt vé bất đồng bộ thời gian thực.
+                    Khám phá @Model.TotalCatalogEvents sự kiện tuyển chọn từ Ticketbox &amp; TicketGo trên toàn quốc, đặt vé bất đồng bộ thời gian thực.
                 </p>
             </div>
 
@@ -29,61 +140,18 @@
                     <div class="et-stat-val" id="heroTotalTicketsStat">@Model.TotalCatalogAvailableTickets</div>
                     <div class="et-stat-lbl">Tổng vé khả dụng</div>
                 </div>
-                <a class="btn btn-outline-primary px-3 py-2" asp-page="/Bookings/MyBookings">
-                    Vé của tôi &rarr;
-                </a>
             </div>
         </div>
-
-        @if (Model.FeaturedEvent is not null && !Model.HasActiveFilters && Model.CurrentPage == 1)
-        {
-            var feat = Model.FeaturedEvent;
-            var featImg = UiFormatters.ResolveEventImageUrl(feat.ImageUrl, feat.Category);
-            var featDate = UiFormatters.ToVietnamTime(feat.EventDate);
-            var featStatus = UiFormatters.GetEventStatusPresentation(feat.IsOpen, feat.AvailableTickets, feat.TotalTickets);
-
-            <div class="et-featured-strip mt-3"
-                 data-featured-event="@feat.Id"
-                 data-available-tickets="@feat.AvailableTickets"
-                 data-total-tickets="@feat.TotalTickets"
-                 data-is-open="@(feat.IsOpen ? "true" : "false")">
-                <a asp-page="/Events/Details" asp-route-id="@feat.Id" class="et-featured-thumb">
-                    <img src="@featImg" alt="@feat.Title" loading="eager"
-                         onerror="this.onerror=null;this.src='/images/events/tg-01-beethoven.jpg';" />
-                </a>
-                <div class="flex-grow-1 min-w-0">
-                    <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
-                        <span class="et-status-pill @featStatus.BadgeClass" data-featured-badge>
-                            @(feat.IsOpen ? "Sự kiện nổi bật" : featStatus.BadgeText)
-                        </span>
-                        <span class="et-cat-badge">@feat.Category</span>
-                        <span class="small text-muted">@($"{featDate:HH:mm · dd/MM/yyyy}")</span>
-                    </div>
-                    <h2 class="h5 fw-bold mb-1 text-truncate">
-                        <a class="text-decoration-none text-dark" asp-page="/Events/Details" asp-route-id="@feat.Id">@feat.Title</a>
-                    </h2>
-                    <div class="small text-secondary text-truncate" data-featured-sub>
-                        @feat.Venue · @(feat.IsOpen ? $"Còn {feat.AvailableTickets}/{feat.TotalTickets} vé" : "Tạm đóng bán")
-                    </div>
-                </div>
-                <div class="d-flex align-items-center gap-3 flex-shrink-0 et-featured-cta">
-                    <div class="text-end">
-                        <div class="small text-muted">Giá vé</div>
-                        <div class="et-price @(feat.Price <= 0 ? "is-free" : "")">@UiFormatters.FormatPrice(feat.Price)</div>
-                    </div>
-                    <a class="btn btn-primary btn-sm px-3 py-2"
-                       asp-page="/Events/Details" asp-route-id="@feat.Id">
-                        Xem chi tiết &rarr;
-                    </a>
-                </div>
-            </div>
-        }
     </div>
 </section>
 
 <div class="container py-4">
-    <!-- Compact TicketGo Filter Strip (no search input, categories & location live in header bar) -->
-    <section class="et-toolbar mb-4 py-3">
+    <!-- Section 3: Tra sự kiện -->
+    <section class="et-toolbar mb-4 py-3" aria-label="Tra sự kiện">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pb-2 mb-3 border-bottom">
+            <h2 class="tn-sub-heading mb-0">Tra sự kiện</h2>
+            <a class="tn-lookup-link" asp-page="/Bookings/Status">Tra cứu đơn đặt vé theo mã &rarr;</a>
+        </div>
         <form method="get" class="row g-2 align-items-end">
             <input type="hidden" name="category" value="@Model.Category" />
             <input type="hidden" name="location" value="@Model.Location" />
@@ -169,8 +237,11 @@
     else if (Model.Events.Count > 0)
     {
         <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-            <div class="small text-secondary">
-                Hiển thị <strong>@fromItem–@toItem</strong> trên tổng số <strong>@Model.TotalCount</strong> sự kiện
+            <div class="d-flex flex-wrap align-items-baseline gap-2">
+                <h2 class="tn-sub-heading mb-0">Thông tin sự kiện</h2>
+                <span class="small text-secondary">
+                    · Hiển thị <strong>@fromItem–@toItem</strong> trên tổng số <strong>@Model.TotalCount</strong> sự kiện
+                </span>
             </div>
             <div class="small text-muted">Trang @Model.CurrentPage / @Model.TotalPages</div>
         </div>

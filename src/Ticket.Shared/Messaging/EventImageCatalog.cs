@@ -3,7 +3,7 @@ namespace Ticket.Shared.Messaging;
 public sealed record EventImagePreset(string Url, string Label, string Category);
 
 /// <summary>
-/// Registry of locally bundled TicketGo event posters (2:1, 610x305) and safe URL fallback helpers.
+/// Registry of locally bundled TicketGo and Ticketbox event posters and safe URL fallback helpers.
 /// </summary>
 public static class EventImageCatalog
 {
@@ -11,26 +11,26 @@ public static class EventImageCatalog
 
     public static IReadOnlyList<EventImagePreset> DefaultPresets { get; } =
     [
-        new("/images/events/tg-01-beethoven.jpg", "Hòa nhạc Your Beethoven - Piano Cổ điển", "Âm nhạc"),
-        new("/images/events/tg-02-phu-quang.jpg", "Đêm nhạc Phú Quang - Điều Giản Dị", "Âm nhạc"),
-        new("/images/events/tg-03-solpa-live.jpg", "Liveshow Ra Mắt Nhóm Nhạc SOLPA", "Concert"),
-        new("/images/events/tg-04-van-mai-huong.jpg", "Lululola Show Đà Lạt - Văn Mai Hương", "Concert"),
-        new("/images/events/tg-05-van-gogh-hanoi.jpg", "Triển lãm Van Gogh Timeless Hà Nội", "Triển lãm"),
-        new("/images/events/tg-06-anh-tu-lyly.jpg", "Lululola Show Đà Lạt - Anh Tú & LyLy", "Âm nhạc"),
-        new("/images/events/tg-07-lua-tuoi-20.jpg", "Live Concert Lửa Tuổi 20 - Hà Nội", "Concert"),
-        new("/images/events/tg-08-dat-g-tam-dao.jpg", "Chillpark Tam Đảo - Đạt G", "Âm nhạc"),
-        new("/images/events/tg-09-heritage-danang.jpg", "The Heritage Show Đà Nẵng", "Văn hóa nghệ thuật"),
-        new("/images/events/tg-10-ky-uc-hoi-an.jpg", "Show Thực Cảnh Ký Ức Hội An", "Văn hóa nghệ thuật"),
-        new("/images/events/tg-11-workshop-terrarium.jpg", "Workshop Terrarium 9X Garden", "Workshop"),
-        new("/images/events/tg-12-tinh-hoa-bac-bo.jpg", "Show Thực Cảnh Tinh Hoa Bắc Bộ", "Văn hóa nghệ thuật"),
-        new("/images/events/tg-13-a-o-show.jpg", "À Ố Show Nhà hát Thành phố", "Văn hóa nghệ thuật"),
-        new("/images/events/tg-14-workshop-nenthom.jpg", "Workshop Nến Thơm & Sáp Thơm", "Workshop"),
-        new("/images/events/tg-15-metashow-hcm.jpg", "Triển lãm Ánh sáng Metashow TP.HCM", "Triển lãm"),
-        new("/images/events/tg-16-tet-van-loc.jpg", "Liveshow Tết Vạn Lộc 2027", "Concert"),
-        new("/images/events/tg-17-ban-cung-hanoi.jpg", "Trải nghiệm Bắn cung Thể thao AFC", "Thể thao"),
-        new("/images/events/tg-18-chao-show.jpg", "CHÀO Show Sài Gòn - Giang Sơn Cẩm Tú", "Văn hóa nghệ thuật"),
-        new("/images/events/tg-19-tang-phuc-tamdao.jpg", "Chillpark Tam Đảo - Tăng Phúc", "Âm nhạc"),
-        new("/images/events/tg-20-van-mieu-night.jpg", "Tour Đêm Văn Miếu - Tinh Hoa Đạo Học", "Triển lãm")
+        new("/images/events/tb-01-golden-disc.jpg", "[Ticketbox] The 41st Golden Disc Awards in Hanoi", "Concert"),
+        new("/images/events/tb-02-say-hi-2027.jpg", "[Ticketbox] Anh Trai Say Hi Concert 2027", "Concert"),
+        new("/images/events/tb-03-idecaf-tam-cam.jpg", "[Ticketbox] Nhà Hát Kịch IDECAF: Tấm Cám Đại Chiến", "Văn hóa nghệ thuật"),
+        new("/images/events/tb-04-sao-nhap-ngu.jpg", "[Ticketbox] SAO NHẬP NGŨ Festival & Concert", "Concert"),
+        new("/images/events/tb-05-quan-ap.jpg", "[Ticketbox] Hẹn Mây Show: Quân A.P", "Âm nhạc"),
+        new("/images/events/tb-06-thien-hung-ca.jpg", "[Ticketbox] VinPalace: Đất Nước Thiên Hùng Ca", "Văn hóa nghệ thuật"),
+        new("/images/events/tb-07-workshop-acrylic.jpg", "[Ticketbox] Workshop Vẽ Tranh Acrylic The Forest Whisper", "Workshop"),
+        new("/images/events/tb-08-le-hoi-hoa.jpg", "[Ticketbox] Lễ Hội Hoa Tết Vạn Phúc 2027", "Triển lãm"),
+        new("/images/events/tb-09-basketball.jpg", "[Ticketbox] Vietnam Pro-Am Basketball Championship", "Thể thao"),
+        new("/images/events/tb-10-duluon-sapa.jpg", "[Ticketbox] Trải Nghiệm Bay Dù Lượn Sa Pa", "Thể thao"),
+        new("/images/events/tg-01-beethoven.jpg", "[TicketGo] Hòa nhạc Your Beethoven - Piano Cổ điển", "Âm nhạc"),
+        new("/images/events/tg-02-phu-quang.jpg", "[TicketGo] Đêm nhạc Phú Quang - Điều Giản Dị", "Âm nhạc"),
+        new("/images/events/tg-03-solpa-live.jpg", "[TicketGo] Liveshow Ra Mắt Nhóm Nhạc SOLPA", "Concert"),
+        new("/images/events/tg-04-van-mai-huong.jpg", "[TicketGo] Lululola Show Đà Lạt - Văn Mai Hương", "Concert"),
+        new("/images/events/tg-05-van-gogh-hanoi.jpg", "[TicketGo] Triển lãm Van Gogh Timeless Hà Nội", "Triển lãm"),
+        new("/images/events/tg-07-lua-tuoi-20.jpg", "[TicketGo] Live Concert Lửa Tuổi 20 - Hà Nội", "Concert"),
+        new("/images/events/tg-09-heritage-danang.jpg", "[TicketGo] The Heritage Show Đà Nẵng", "Văn hóa nghệ thuật"),
+        new("/images/events/tg-10-ky-uc-hoi-an.jpg", "[TicketGo] Show Thực Cảnh Ký Ức Hội An", "Văn hóa nghệ thuật"),
+        new("/images/events/tg-14-workshop-nenthom.jpg", "[TicketGo] Workshop Nến Thơm & Sáp Thơm", "Workshop"),
+        new("/images/events/tg-19-tang-phuc-tamdao.jpg", "[TicketGo] Chillpark Tam Đảo - Tăng Phúc", "Âm nhạc")
     ];
 
     public static string? NormalizeSafeUrl(string? imageUrl)

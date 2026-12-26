@@ -14,7 +14,8 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
     public const int DefaultPageSize = 6;
 
     public List<EventSummaryDto> Events { get; private set; } = [];
-    public EventSummaryDto? FeaturedEvent { get; private set; }
+    public List<EventSummaryDto> FeaturedEvents { get; private set; } = [];
+    public EventSummaryDto? FeaturedEvent => FeaturedEvents.FirstOrDefault();
     public Dictionary<Guid, int> MyQuotas { get; private set; } = [];
     public List<string> Categories { get; private set; } = [];
     public List<string> Locations { get; private set; } = [];
@@ -206,15 +207,14 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
             TotalCatalogEvents = allEvents.Count;
             TotalOpenEvents = allEvents.Count(e => e.IsOpen && e.AvailableTickets > 0);
             TotalCatalogAvailableTickets = allEvents.Where(e => e.IsOpen).Sum(e => Math.Max(0, e.AvailableTickets));
-            FeaturedEvent = allEvents.FirstOrDefault(e => e.IsOpen && e.AvailableTickets > 0)
-                ?? allEvents.FirstOrDefault();
+            FeaturedEvents = PickFeaturedEvents(allEvents);
         }
         else if (Events.Count > 0)
         {
             TotalCatalogEvents = TotalCount;
             TotalOpenEvents = Events.Count(e => e.IsOpen && e.AvailableTickets > 0);
             TotalCatalogAvailableTickets = Events.Where(e => e.IsOpen).Sum(e => Math.Max(0, e.AvailableTickets));
-            FeaturedEvent = Events.FirstOrDefault(e => e.IsOpen && e.AvailableTickets > 0) ?? Events[0];
+            FeaturedEvents = PickFeaturedEvents(Events);
         }
 
         if (quotasResult.IsSuccess && quotasResult.Data is not null)
@@ -223,6 +223,23 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
         }
 
         return quotasResult.StatusCode;
+    }
+
+    private static List<EventSummaryDto> PickFeaturedEvents(List<EventSummaryDto> source)
+    {
+        var openPlenty = source.Where(e => e.IsOpen && e.AvailableTickets >= 5).ToList();
+        if (openPlenty.Count >= 5)
+        {
+            return openPlenty.Take(5).ToList();
+        }
+
+        var openAny = source.Where(e => e.IsOpen && e.AvailableTickets > 0).ToList();
+        if (openAny.Count >= 5)
+        {
+            return openAny.Take(5).ToList();
+        }
+
+        return source.Take(5).ToList();
     }
 
     private static (decimal? MinPrice, decimal? MaxPrice) ResolvePriceBounds(string? priceRange) =>

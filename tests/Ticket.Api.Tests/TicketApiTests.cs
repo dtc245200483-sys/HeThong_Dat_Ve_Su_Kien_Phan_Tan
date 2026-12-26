@@ -103,7 +103,12 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
         Assert.NotNull(events);
         var seeded = events.Where(e => e.Id.ToString().StartsWith("22222222-", StringComparison.OrdinalIgnoreCase)).ToList();
         Assert.Equal(20, seeded.Count);
-        Assert.All(seeded, e => Assert.StartsWith("/images/events/tg-", e.ImageUrl));
+        Assert.All(seeded, e => Assert.True(
+            e.ImageUrl is not null &&
+            (e.ImageUrl.StartsWith("/images/events/tg-", StringComparison.Ordinal) ||
+             e.ImageUrl.StartsWith("/images/events/tb-", StringComparison.Ordinal))));
+        Assert.Equal(10, seeded.Count(e => e.ImageUrl?.StartsWith("/images/events/tg-", StringComparison.Ordinal) == true));
+        Assert.Equal(10, seeded.Count(e => e.ImageUrl?.StartsWith("/images/events/tb-", StringComparison.Ordinal) == true));
         Assert.Equal(20, seeded.Select(e => e.ImageUrl).Distinct(StringComparer.OrdinalIgnoreCase).Count());
 
         var filtered = await _client.GetFromJsonAsync<List<EventSummaryDto>>("/events?search=Ph%C3%BA%20Quang");
@@ -1438,7 +1443,13 @@ public class OutboxPublisherWorkerTests
     {
         Assert.Equal(20, Ticket.Shared.Messaging.EventImageCatalog.DefaultPresets.Count);
         Assert.All(Ticket.Shared.Messaging.EventImageCatalog.DefaultPresets, p =>
-            Assert.StartsWith("/images/events/tg-", p.Url));
+            Assert.True(
+                p.Url.StartsWith("/images/events/tg-", StringComparison.Ordinal) ||
+                p.Url.StartsWith("/images/events/tb-", StringComparison.Ordinal)));
+        Assert.Equal(10, Ticket.Shared.Messaging.EventImageCatalog.DefaultPresets.Count(p =>
+            p.Url.StartsWith("/images/events/tg-", StringComparison.Ordinal)));
+        Assert.Equal(10, Ticket.Shared.Messaging.EventImageCatalog.DefaultPresets.Count(p =>
+            p.Url.StartsWith("/images/events/tb-", StringComparison.Ordinal)));
 
         Assert.Equal(
             "/images/events/tg-07-lua-tuoi-20.jpg",

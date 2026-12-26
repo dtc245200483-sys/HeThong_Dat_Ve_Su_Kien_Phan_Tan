@@ -100,6 +100,22 @@ public static class DatabaseSeeder
             "/images/events/city-marathon.jpg"
         };
 
+        var migratedTicketGoSeedImages = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "/images/events/tg-06-anh-tu-lyly.jpg",
+            "/images/events/tg-07-lua-tuoi-20.jpg",
+            "/images/events/tg-08-dat-g-tam-dao.jpg",
+            "/images/events/tg-09-heritage-danang.jpg",
+            "/images/events/tg-11-workshop-terrarium.jpg",
+            "/images/events/tg-12-tinh-hoa-bac-bo.jpg",
+            "/images/events/tg-13-a-o-show.jpg",
+            "/images/events/tg-15-metashow-hcm.jpg",
+            "/images/events/tg-16-tet-van-loc.jpg",
+            "/images/events/tg-17-ban-cung-hanoi.jpg",
+            "/images/events/tg-18-chao-show.jpg",
+            "/images/events/tg-20-van-mieu-night.jpg"
+        };
+
         var sampleEvents = BuildSampleEvents();
         var existingById = await db.Events.ToDictionaryAsync(e => e.Id, cancellationToken);
 
@@ -109,7 +125,11 @@ public static class DatabaseSeeder
             {
                 await db.Events.AddAsync(sample, cancellationToken);
             }
-            else if (string.IsNullOrWhiteSpace(existing.ImageUrl) || legacyStockImages.Contains(existing.ImageUrl))
+            else if (string.IsNullOrWhiteSpace(existing.ImageUrl) ||
+                     legacyStockImages.Contains(existing.ImageUrl) ||
+                     (migratedTicketGoSeedImages.Contains(existing.ImageUrl) &&
+                      (!string.Equals(existing.ImageUrl, sample.ImageUrl, StringComparison.OrdinalIgnoreCase) ||
+                       string.Equals(existing.Title, sample.Title, StringComparison.Ordinal))))
             {
                 existing.Title = sample.Title;
                 existing.Venue = sample.Venue;
@@ -321,15 +341,15 @@ public static class DatabaseSeeder
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222206"),
-                Title = "Lululola Show Đà Lạt: Anh Tú & LyLy",
-                Venue = "Đồi Cà Ri Dê - Sân khấu Lululola, Đà Lạt",
-                EventDate = new DateTimeOffset(2027, 1, 2, 17, 0, 0, vnOffset),
-                Category = "Âm nhạc",
-                Description = "Đêm nhạc acoustic hoàng hôn cùng Anh Tú, LyLy, C&M Band và nhóm bè Cadilac tại Đà Lạt.",
-                TotalTickets = 80,
-                AvailableTickets = 80,
-                Price = 590000,
-                ImageUrl = "/images/events/tg-06-anh-tu-lyly.jpg",
+                Title = "Anh Trai \"Say Hi\" Concert 2027 - TP.HCM",
+                Venue = "Trung tâm Hội chợ & Triển lãm Sài Gòn (SECC), Quận 7, TP.HCM",
+                EventDate = new DateTimeOffset(2027, 1, 10, 19, 0, 0, vnOffset),
+                Category = "Concert",
+                Description = "Đại nhạc hội quy tụ dàn nghệ sĩ Anh Trai Say Hi trên sân khấu ngoài trời quy mô hàng đầu tại TP.HCM.",
+                TotalTickets = 120,
+                AvailableTickets = 120,
+                Price = 950000,
+                ImageUrl = "/images/events/tb-02-say-hi-2027.jpg",
                 IsOpen = true
             },
             new()
@@ -337,7 +357,7 @@ public static class DatabaseSeeder
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222207"),
                 Title = "Live Concert Lửa Tuổi 20 - 30 Năm Một Chặng Đường",
                 Venue = "Trung tâm Hội nghị Quốc gia, Hà Nội",
-                EventDate = new DateTimeOffset(2027, 1, 17, 20, 0, 0, vnOffset),
+                EventDate = new DateTimeOffset(2027, 1, 8, 20, 0, 0, vnOffset),
                 Category = "Concert",
                 Description = "Đêm nhạc hội tụ Trọng Tấn, Đăng Dương, Việt Hoàn, Anh Thơ và Lan Anh kỷ niệm 30 năm ca hát.",
                 TotalTickets = 120,
@@ -349,29 +369,29 @@ public static class DatabaseSeeder
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222208"),
-                Title = "Chillpark Tam Đảo: Đạt G - Ngày Mai Em Đi Mất",
-                Venue = "DMB Coffee Tổ Dân Phố 1, Tam Đảo, Phú Thọ",
-                EventDate = new DateTimeOffset(2027, 1, 2, 19, 30, 0, vnOffset),
-                Category = "Âm nhạc",
-                Description = "Đêm nhạc ngoài trời giữa mây núi Tam Đảo cùng Đạt G với chuỗi bản hit quen thuộc.",
+                Title = "Lễ Trao Giải Golden Disc Lần Thứ 41 in Hanoi",
+                Venue = "Trung tâm Triển lãm Việt Nam (VEC), Đông Anh, Hà Nội",
+                EventDate = new DateTimeOffset(2027, 1, 5, 18, 30, 0, vnOffset),
+                Category = "Concert",
+                Description = "Sự kiện âm nhạc quốc tế The 41st Golden Disc Awards quy tụ nhiều nghệ sĩ K-Pop hàng đầu tại Hà Nội.",
                 TotalTickets = 150,
                 AvailableTickets = 150,
-                Price = 650000,
-                ImageUrl = "/images/events/tg-08-dat-g-tam-dao.jpg",
+                Price = 1500000,
+                ImageUrl = "/images/events/tb-01-golden-disc.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222209"),
-                Title = "The Heritage Show Đà Nẵng - Di Sản Văn Hóa Miền Trung",
-                Venue = "Nhà hát An Hải - 02 Vũ Văn Dũng, Đà Nẵng",
-                EventDate = new DateTimeOffset(2027, 2, 14, 19, 30, 0, vnOffset),
+                Title = "Nhà Hát Kịch IDECAF: Tấm Cám Đại Chiến!",
+                Venue = "Nhà hát Kịch IDECAF, Quận 1, TP.HCM",
+                EventDate = new DateTimeOffset(2027, 1, 14, 19, 30, 0, vnOffset),
                 Category = "Văn hóa nghệ thuật",
-                Description = "Chương trình nghệ thuật tái hiện di sản văn hóa, âm nhạc và trang phục truyền thống miền Trung.",
+                Description = "Vở kịch cổ tích hài hước đặc sắc của sân khấu IDECAF cùng dàn nghệ sĩ Đình Toàn, Đại Nghĩa, Mỹ Duyên.",
                 TotalTickets = 180,
                 AvailableTickets = 180,
-                Price = 400000,
-                ImageUrl = "/images/events/tg-09-heritage-danang.jpg",
+                Price = 380000,
+                ImageUrl = "/images/events/tb-03-idecaf-tam-cam.jpg",
                 IsOpen = true
             },
             new()
@@ -391,43 +411,43 @@ public static class DatabaseSeeder
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222211"),
-                Title = "Workshop Terrarium - Tự Tay Tạo Khu Vườn Của Riêng Mình",
-                Venue = "9X Garden - 479/38 Phan Văn Trị - Gò Vấp, TP.HCM",
-                EventDate = new DateTimeOffset(2027, 2, 27, 9, 30, 0, vnOffset),
-                Category = "Workshop",
-                Description = "Trải nghiệm thiết kế hệ sinh thái tiểu cảnh thủy tinh cuối tuần cùng hướng dẫn viên tại 9X Garden.",
-                TotalTickets = 40,
-                AvailableTickets = 40,
-                Price = 400000,
-                ImageUrl = "/images/events/tg-11-workshop-terrarium.jpg",
+                Title = "Hẹn Mây Show: Quân A.P - Đêm Nhạc Gây Thương Nhớ",
+                Venue = "Khu du lịch Hẹn Mây, Tam Đảo, Phú Thọ",
+                EventDate = new DateTimeOffset(2027, 1, 25, 19, 30, 0, vnOffset),
+                Category = "Âm nhạc",
+                Description = "Đêm nhạc acoustic giữa sương mù Tam Đảo cùng giọng ca Quân A.P với loạt ca khúc ballad nổi bật.",
+                TotalTickets = 80,
+                AvailableTickets = 80,
+                Price = 699000,
+                ImageUrl = "/images/events/tb-05-quan-ap.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222212"),
-                Title = "Show Thực Cảnh Tinh Hoa Bắc Bộ (Quốc Oai)",
-                Venue = "Sân khấu Tuần Châu Quốc Oai, Hà Nội",
-                EventDate = new DateTimeOffset(2027, 3, 6, 19, 30, 0, vnOffset),
+                Title = "VinPalace: Đất Nước Thiên Hùng Ca",
+                Venue = "Nhà hát VinPalace Cổ Loa, Đông Anh, Hà Nội",
+                EventDate = new DateTimeOffset(2027, 2, 4, 19, 30, 0, vnOffset),
                 Category = "Văn hóa nghệ thuật",
-                Description = "Vở diễn thực cảnh trên mặt hồ dưới chân núi Thầy tôn vinh văn hóa dân gian vùng đồng bằng Bắc Bộ.",
+                Description = "Chương trình nghệ thuật sử thi hoành tráng kết hợp công nghệ sân khấu hiện đại tại VinPalace.",
                 TotalTickets = 220,
                 AvailableTickets = 220,
-                Price = 350000,
-                ImageUrl = "/images/events/tg-12-tinh-hoa-bac-bo.jpg",
+                Price = 100000,
+                ImageUrl = "/images/events/tb-06-thien-hung-ca.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222213"),
-                Title = "À Ố Show - Nhà hát Thành phố Sài Gòn",
-                Venue = "Nhà hát Thành phố Quận 1, TP.HCM",
-                EventDate = new DateTimeOffset(2027, 3, 12, 18, 0, 0, vnOffset),
-                Category = "Văn hóa nghệ thuật",
-                Description = "Nghệ thuật xiếc tre đương đại kết hợp 17 nhạc cụ dân tộc kể chuyện làng quê và đô thị Nam Bộ.",
-                TotalTickets = 90,
-                AvailableTickets = 90,
-                Price = 800000,
-                ImageUrl = "/images/events/tg-13-a-o-show.jpg",
+                Title = "Workshop Vẽ Tranh Acrylic: The Forest Whisper",
+                Venue = "Fairy Tale Art Studio, Quận 1, TP.HCM",
+                EventDate = new DateTimeOffset(2027, 2, 14, 14, 0, 0, vnOffset),
+                Category = "Workshop",
+                Description = "Trải nghiệm vẽ tranh màu acrylic chủ đề khu rừng cổ tích cùng họa sĩ hướng dẫn và đồ uống tự chọn.",
+                TotalTickets = 45,
+                AvailableTickets = 45,
+                Price = 390000,
+                ImageUrl = "/images/events/tb-07-workshop-acrylic.jpg",
                 IsOpen = true
             },
             new()
@@ -447,57 +467,57 @@ public static class DatabaseSeeder
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222215"),
-                Title = "Triển lãm Nghệ thuật Công nghệ Metashow",
-                Venue = "Lầu 4 - 10 Mai Chí Thọ - P. An Khánh, TP.HCM",
-                EventDate = new DateTimeOffset(2027, 3, 20, 10, 0, 0, vnOffset),
+                Title = "Lễ Hội Hoa Tết Vạn Phúc 2027",
+                Venue = "Khu đô thị Vạn Phúc City, TP. Thủ Đức, TP.HCM",
+                EventDate = new DateTimeOffset(2027, 2, 26, 8, 30, 0, vnOffset),
                 Category = "Triển lãm",
-                Description = "Không gian trình diễn ánh sáng nghệ thuật kết hợp trải nghiệm kính thực tế ảo MR đầu tiên tại Việt Nam.",
-                TotalTickets = 180,
-                AvailableTickets = 180,
-                Price = 150000,
-                ImageUrl = "/images/events/tg-15-metashow-hcm.jpg",
+                Description = "Không gian triển lãm hoa xuân rực rỡ kết hợp tiểu cảnh check-in và phố ẩm thực cuối tuần.",
+                TotalTickets = 240,
+                AvailableTickets = 240,
+                Price = 50000,
+                ImageUrl = "/images/events/tb-08-le-hoi-hoa.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222216"),
-                Title = "Liveshow Tết Vạn Lộc 2027 - Đêm Huyền Thoại",
-                Venue = "Cung Văn hóa Hữu nghị Việt - Xô, Hà Nội",
-                EventDate = new DateTimeOffset(2027, 1, 29, 19, 30, 0, vnOffset),
-                Category = "Concert",
-                Description = "Đại nhạc hội Tết Vạn Lộc kỷ niệm 22 năm quy tụ dàn danh ca, nghệ sĩ hài và sân khấu hoành tráng.",
-                TotalTickets = 250,
-                AvailableTickets = 250,
-                Price = 1000000,
-                ImageUrl = "/images/events/tg-16-tet-van-loc.jpg",
+                Title = "The Heritage Show Đà Nẵng - Di Sản Văn Hóa Miền Trung",
+                Venue = "Nhà hát An Hải - 02 Vũ Văn Dũng, Đà Nẵng",
+                EventDate = new DateTimeOffset(2027, 4, 2, 19, 30, 0, vnOffset),
+                Category = "Văn hóa nghệ thuật",
+                Description = "Chương trình nghệ thuật tái hiện di sản văn hóa, âm nhạc và trang phục truyền thống miền Trung.",
+                TotalTickets = 200,
+                AvailableTickets = 200,
+                Price = 400000,
+                ImageUrl = "/images/events/tg-09-heritage-danang.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222217"),
-                Title = "Trải nghiệm Bắn cung Thể thao AFC Hà Nội",
-                Venue = "CLB Bắn cung AFC - Long Biên, Hà Nội",
-                EventDate = new DateTimeOffset(2027, 4, 2, 9, 0, 0, vnOffset),
+                Title = "Trải Nghiệm Bay Dù Lượn Ngắm Núi Rừng Sa Pa",
+                Venue = "Điểm bay Đèo Ô Quy Hồ, Sa Pa, Lào Cai",
+                EventDate = new DateTimeOffset(2027, 4, 8, 8, 0, 0, vnOffset),
                 Category = "Thể thao",
-                Description = "Gói trải nghiệm bắn cung thể thao ngoài trời kèm thiết bị chuẩn và huấn luyện viên hướng dẫn 1-1.",
-                TotalTickets = 120,
-                AvailableTickets = 120,
-                Price = 120000,
-                ImageUrl = "/images/events/tg-17-ban-cung-hanoi.jpg",
+                Description = "Bay dù lượn đôi cùng phi công chuyên nghiệp trên thung lũng Mường Hoa hùng vĩ tại Sa Pa.",
+                TotalTickets = 40,
+                AvailableTickets = 40,
+                Price = 2190000,
+                ImageUrl = "/images/events/tb-10-duluon-sapa.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222218"),
-                Title = "CHÀO Show Sài Gòn: Giang Sơn Cẩm Tú",
-                Venue = "06 Nguyễn Siêu - P. Bến Nghé - Q.1, TP.HCM",
-                EventDate = new DateTimeOffset(2027, 4, 8, 18, 30, 0, vnOffset),
-                Category = "Văn hóa nghệ thuật",
-                Description = "Trải nghiệm 5 giác quan cùng 30 nhạc cụ dân tộc Việt Nam và thực đơn 9 món ngon đặc trưng ba miền.",
-                TotalTickets = 70,
-                AvailableTickets = 70,
-                Price = 1300000,
-                ImageUrl = "/images/events/tg-18-chao-show.jpg",
+                Title = "SAO NHẬP NGŨ Festival & Concert - Day 4",
+                Venue = "Sân vận động Quốc gia Mỹ Đình, Hà Nội",
+                EventDate = new DateTimeOffset(2027, 1, 18, 19, 30, 0, vnOffset),
+                Category = "Concert",
+                Description = "Đêm đại nhạc hội Sao Nhập Ngũ kết hợp trình diễn ánh sáng và các màn kết hợp bùng nổ tại Mỹ Đình.",
+                TotalTickets = 140,
+                AvailableTickets = 140,
+                Price = 800000,
+                ImageUrl = "/images/events/tb-04-sao-nhap-ngu.jpg",
                 IsOpen = true
             },
             new()
@@ -517,15 +537,15 @@ public static class DatabaseSeeder
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222220"),
-                Title = "Tour Đêm Văn Miếu - Tinh Hoa Đạo Học",
-                Venue = "Di tích Văn Miếu - Quốc Tử Giám, Hà Nội",
-                EventDate = new DateTimeOffset(2027, 4, 15, 19, 45, 0, vnOffset),
-                Category = "Triển lãm",
-                Description = "Hành trình ánh sáng nghệ thuật và trình chiếu 3D Mapping tại khu Thái Học, Văn Miếu - Quốc Tử Giám.",
-                TotalTickets = 160,
-                AvailableTickets = 160,
-                Price = 199000,
-                ImageUrl = "/images/events/tg-20-van-mieu-night.jpg",
+                Title = "Vietnam Pro-Am Basketball Championship",
+                Venue = "Trung tâm TDTT Thanh Trì, Hà Nội",
+                EventDate = new DateTimeOffset(2027, 3, 20, 18, 0, 0, vnOffset),
+                Category = "Thể thao",
+                Description = "Giải bóng rổ bán chuyên toàn quốc quy tụ các đội bóng mạnh nhất tranh tài vòng chung kết tại Hà Nội.",
+                TotalTickets = 180,
+                AvailableTickets = 180,
+                Price = 49000,
+                ImageUrl = "/images/events/tb-09-basketball.jpg",
                 IsOpen = true
             }
         ];
