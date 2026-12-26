@@ -162,41 +162,68 @@
             var spotImg = UiFormatters.ResolveEventImageUrl(spot.ImageUrl, spot.Category);
             var spotDate = UiFormatters.ToVietnamTime(spot.EventDate);
             var spotStatus = UiFormatters.GetEventStatusPresentation(spot.IsOpen, spot.AvailableTickets, spot.TotalTickets);
+            var spotDesc = !string.IsNullOrWhiteSpace(Model.CategorySpotlightDescription)
+                ? Model.CategorySpotlightDescription
+                : $"Sự kiện nổi bật thuộc danh mục {spot.Category} tại {spot.Venue}. Đặt vé trực tuyến và nhận mã vé tức thì qua hệ thống xử lý phân tán TickNode.";
 
-            <div class="et-featured-strip tn-cat-spotlight mt-3"
-                 data-featured-event="@spot.Id"
-                 data-available-tickets="@spot.AvailableTickets"
-                 data-total-tickets="@spot.TotalTickets"
-                 data-is-open="@(spot.IsOpen ? "true" : "false")"
-                 aria-label="Vé tiêu biểu danh mục @spot.Category">
-                <a asp-page="/Events/Details" asp-route-id="@spot.Id" class="et-featured-thumb">
+            <article class="tn-cat-spotlight tn-cat-spotlight-card mt-4"
+                     data-featured-event="@spot.Id"
+                     data-available-tickets="@spot.AvailableTickets"
+                     data-total-tickets="@spot.TotalTickets"
+                     data-is-open="@(spot.IsOpen ? "true" : "false")"
+                     aria-label="Vé tiêu biểu danh mục @spot.Category">
+                <a asp-page="/Events/Details" asp-route-id="@spot.Id" class="tn-spot-media">
                     <img src="@spotImg" alt="@spot.Title" loading="eager"
                          onerror="this.onerror=null;this.src='/images/events/tg-01-beethoven.jpg';" />
                 </a>
-                <div class="flex-grow-1 min-w-0">
-                    <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+
+                <div class="tn-spot-body">
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
                         <span class="tn-hero-pill-hot">Vé tiêu biểu · @spot.Category</span>
                         <span class="et-status-pill @spotStatus.BadgeClass" data-featured-stock>@spotStatus.BadgeText</span>
-                        <span class="small text-muted">@($"{spotDate:HH:mm · dd/MM/yyyy}")</span>
                     </div>
-                    <h2 class="h5 fw-bold mb-1 text-truncate">
-                        <a class="text-decoration-none text-dark" asp-page="/Events/Details" asp-route-id="@spot.Id">@spot.Title</a>
+
+                    <h2 class="tn-spot-title mb-2">
+                        <a asp-page="/Events/Details" asp-route-id="@spot.Id">@spot.Title</a>
                     </h2>
-                    <div class="small text-secondary text-truncate" data-featured-sub>
-                        @spot.Venue · @(spot.IsOpen ? $"Còn {spot.AvailableTickets}/{spot.TotalTickets} vé" : "Tạm đóng bán")
+
+                    <div class="tn-spot-meta-row pb-3 mb-3 border-bottom">
+                        <div class="tn-spot-meta-items">
+                            <span class="d-inline-flex align-items-center gap-1">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-muted">
+                                    <rect width="18" height="18" x="3" y="4" rx="2" />
+                                    <path d="M16 2v4" />
+                                    <path d="M8 2v4" />
+                                    <path d="M3 10h18" />
+                                </svg>
+                                @($"{spotDate:HH:mm · dd/MM/yyyy}")
+                            </span>
+                            <span class="d-inline-flex align-items-center gap-1">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-muted flex-shrink-0">
+                                    <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+                                    <circle cx="12" cy="10" r="3" />
+                                </svg>
+                                <span data-featured-sub>@spot.Venue · @(spot.IsOpen ? $"Còn {spot.AvailableTickets}/{spot.TotalTickets} vé" : "Tạm đóng bán")</span>
+                            </span>
+                        </div>
+                        <div class="tn-spot-price @(spot.Price <= 0 ? "is-free" : "")">
+                            @UiFormatters.FormatPrice(spot.Price)
+                        </div>
+                    </div>
+
+                    <p class="tn-spot-desc mb-3">@spotDesc</p>
+
+                    <div class="mt-auto pt-2 d-flex flex-wrap align-items-center justify-content-between gap-3">
+                        <span class="small text-muted">
+                            Giới hạn tối đa <strong>@spot.MaxTicketsPerUser</strong> vé / tài khoản
+                        </span>
+                        <a class="btn tn-hero-cta-btn px-4 py-2"
+                           asp-page="/Events/Details" asp-route-id="@spot.Id">
+                            Xem chi tiết &amp; Đặt vé &rarr;
+                        </a>
                     </div>
                 </div>
-                <div class="d-flex align-items-center gap-3 flex-shrink-0 et-featured-cta">
-                    <div class="text-end">
-                        <div class="small text-muted">Giá vé từ</div>
-                        <div class="et-price @(spot.Price <= 0 ? "is-free" : "")">@UiFormatters.FormatPrice(spot.Price)</div>
-                    </div>
-                    <a class="btn tn-hero-cta-btn btn-sm px-3 py-2"
-                       asp-page="/Events/Details" asp-route-id="@spot.Id">
-                        Xem &amp; đặt vé &rarr;
-                    </a>
-                </div>
-            </div>
+            </article>
         }
     </div>
 </section>

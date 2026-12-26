@@ -16,6 +16,7 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
     public List<EventSummaryDto> Events { get; private set; } = [];
     public List<EventSummaryDto> FeaturedEvents { get; private set; } = [];
     public EventSummaryDto? CategorySpotlight { get; private set; }
+    public string? CategorySpotlightDescription { get; private set; }
     public EventSummaryDto? FeaturedEvent => FeaturedEvents.FirstOrDefault();
     public Dictionary<Guid, int> MyQuotas { get; private set; } = [];
     public List<string> Categories { get; private set; } = [];
@@ -238,6 +239,15 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
         if (quotasResult.IsSuccess && quotasResult.Data is not null)
         {
             MyQuotas = quotasResult.Data;
+        }
+
+        if (CategorySpotlight is not null)
+        {
+            var spotDetail = await apiClient.GetEventByIdAsync(CategorySpotlight.Id, ct);
+            if (spotDetail.IsSuccess && spotDetail.Data is not null)
+            {
+                CategorySpotlightDescription = spotDetail.Data.Description;
+            }
         }
 
         return quotasResult.StatusCode;
