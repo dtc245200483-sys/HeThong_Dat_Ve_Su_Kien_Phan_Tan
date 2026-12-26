@@ -1,23 +1,32 @@
 # Hệ Thống Đặt Vé Sự Kiện Phân Tán (Đề tài 03)
 
-Hệ thống đặt vé sự kiện bất đồng bộ sử dụng **.NET 10**, **ASP.NET Core Minimal API**, **RabbitMQ**, **SQL Server 2022** và **Docker Compose**.
+Hệ thống đặt vé sự kiện bất đồng bộ sử dụng **.NET 10**, **ASP.NET Core Minimal API**, **SignalR**, **RabbitMQ**, **SQL Server 2022**, **Serilog** và **Docker Compose**.
 
-## Kiến trúc hệ thống
+## Kiến trúc hệ thống (6 Containers)
 
 ```text
-Client (Web App) -> Ticket API -> RabbitMQ -> Booking Worker -> SQL Server
-                        |                                           ^
-                        +---------------> SQL Server ---------------+
+Ticket.Client (Razor Pages + SignalR JS)
+       |  HTTP / WebSocket (/hubs/tickets)
+       v
+Ticket.Api (Minimal API + OutboxPublisher + SignalR Hub + System Monitor)
+       |                         |
+       v                         v
+SQL Server 2022 <----------> RabbitMQ
+   ^       ^                  |      \
+   |       |                  v       \ (Fanout: ticketing.events)
+   |       +-------- Booking.Worker    v
+   +------------------------------- Audit.Worker
 ```
 
 ## Cấu trúc thư mục
 
-- `src/Ticket.Shared`: Entities (`Event`, `User`, `Booking`, `OutboxMessage`, `ProcessedMessage`), DTOs, Contracts/Events, `TicketingDbContext`, `RabbitMqTopology` và cấu hình dùng chung.
-- `src/Ticket.Api`: ASP.NET Core Minimal API xử lý tra cứu sự kiện (`GET /events`, `GET /events/{id}`), tiếp nhận đặt vé (`POST /bookings` -> `202 Accepted`), tra cứu trạng thái (`GET /bookings/{id}`, `GET /users/{userId}/bookings`), `GET /health` và `OutboxPublisherWorker` đẩy sự kiện sang RabbitMQ với Publisher Confirms.
-- `src/Booking.Worker`: Background Worker tiêu thụ thông điệp từ RabbitMQ (`BasicConsumeAsync` + Manual ACK + `prefetchCount=1`), trừ vé nguyên tử trong Transaction, đảm bảo Idempotent qua `ProcessedMessages`, hỗ trợ Retry có giới hạn + Dead-Letter Queue (`booking.requests.dlq`) và Health Check heartbeat.
-- `src/Ticket.Client`: Web App giao diện người dùng để xem sự kiện, đặt vé và theo dõi trạng thái xử lý.
-- `tests/Ticket.Api.Tests` & `tests/Booking.Worker.Tests`: Bộ kiểm thử tự động cho API, Outbox, Concurrency, Idempotency, Retry/DLQ và Health Check.
-- `docs/architecture-and-report.md`: Tài liệu chi tiết kiến trúc, sơ đồ ERD/Sequence/State và kịch bản kiểm thử phục vụ báo cáo.
+- `src/Ticket.Shared`: Entities (`Event`, `User`, `Booking`, `OutboxMessage`, `ProcessedMessage`, `AuditLog`), DTOs, Contracts (`BookingRequestedEvent`, `BookingOutcomeEvent`), `TicketingDbContext`, EF Core Migrations, và `RabbitMqTopology` (exchanges `ticketing.exchange`, `ticketing.retry`, `ticketing.dlx`, `ticketing.events`).
+- `src/Ticket.Api`: ASP.NET Core Minimal API (`GET /events`, `GET /events/{id}`, `POST /bookings`, `GET /bookings/{id}`, `GET /users/{userId}/bookings`, `POST /bookings/{id}/cancel`), `/system/*` (overview, DLQ peek/replay, audit logs), SignalR Hub `/hubs/tickets`, `RealtimeNotificationWorker`, `OutboxPublisherWorker` (`UPDLOCK, READPAST`), và `GET /health` kiểm tra cả SQL Server & RabbitMQ.
+- `src/Booking.Worker`: Background Worker tiêu thụ `booking.requests` (`prefetchCount=1`, Manual ACK), trừ vé nguyên tử trong ExecutionStrategy Transaction, đẩy Delayed Retry qua `booking.requests.retry` (TTL+DLX) và Dead-Letter Queue (`booking.requests.dlq`), ghi `BookingOutcomeEvent` outbox.
+- `src/Audit.Worker`: Service thứ 2 lắng nghe `audit.booking.events` (Fanout subscriber), ghi nhật ký kiểm toán vào `AuditLogs` với chống trùng idempotent qua `ProcessedMessages`.
+- `src/Ticket.Client`: Web App Razor Pages + SignalR JS client cục bộ (`wwwroot/lib/signalr/signalr.min.js`) cập nhật số vé & trạng thái đơn theo thời gian thực và trang Giám sát (`/System`).
+- `tests/`: Bộ kiểm thử đơn vị + stress concurrency (`Ticket.Api.Tests`, `Booking.Worker.Tests`, `Audit.Worker.Tests`) và script kiểm thử phân tán trực tiếp trên Docker (`tests/verify-distributed-resilience.ps1`).
+- `run/`: `Chay-Web.bat` và `Dung-Web.bat` để bật/tắt nhanh toàn bộ cụm Docker trên Windows.
 
 ## Cấu hình và chạy bằng Docker Compose
 
@@ -27,22 +36,23 @@ Client (Web App) -> Ticket API -> RabbitMQ -> Booking Worker -> SQL Server
    ```
    *(Cập nhật mật khẩu `MSSQL_SA_PASSWORD` và `RABBITMQ_PASS` nếu cần; mật khẩu SA SQL Server yêu cầu tối thiểu 8 ký tự gồm chữ hoa, chữ thường, số và ký tự đặc biệt).*
 
-2. Khởi chạy SQL Server, RabbitMQ, Ticket API, Booking Worker và Ticket Client (Web UI):
+2. Khởi chạy toàn bộ 6 container (`sqlserver`, `rabbitmq`, `ticket-api`, `booking-worker`, `audit-worker`, `ticket-client`):
    ```powershell
    docker compose up --build -d
    ```
-
-   *(Có thể scale nhiều worker để kiểm tra mô hình Competing Consumers: `docker compose up -d --scale booking-worker=3`)*
+   *(Có thể scale nhiều worker để kiểm tra Competing Consumers: `docker compose up -d --scale booking-worker=3`)*
 
 3. Kiểm tra các cổng và tình trạng dịch vụ:
    - **Web Giao diện (`Ticket.Client`)**: `http://localhost:5226`
+   - **Giám sát hệ thống & DLQ Replay**: `http://localhost:5226/System`
    - **Swagger API**: `http://localhost:5000/swagger`
    - **API Health Check**: `http://localhost:5000/health`
-   - **RabbitMQ Management UI**: `http://localhost:15672` (xem queue `booking.requests` và DLQ `booking.requests.dlq`)
-   - **SQL Server (SSMS)**: `localhost,1433` (user `sa`, mật khẩu trong `.env`)
+   - **RabbitMQ Management UI**: `http://localhost:15672`
+   - **SQL Server (SSMS)**: `localhost,1433`
    - **Trạng thái container**: `docker compose ps`
 
-4. Chạy bộ kiểm thử tự động:
+4. Chạy bộ kiểm thử tự động & kiểm thử phân tán trên Docker:
    ```powershell
-   dotnet test
+   dotnet test HeThongDatVeSuKienPhanTan.slnx
+   powershell -NoProfile -ExecutionPolicy Bypass -File tests/verify-distributed-resilience.ps1
    ```

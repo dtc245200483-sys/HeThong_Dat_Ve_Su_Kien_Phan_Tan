@@ -2,29 +2,39 @@
 
 ## 1. Tổng quan bài toán & Kiến trúc hệ thống
 
-Hệ thống cho phép người dùng tra cứu danh sách sự kiện, xem số vé còn lại, gửi yêu cầu đặt vé và theo dõi trạng thái xử lý bất đồng bộ. Việc tách phần tiếp nhận HTTP (`Ticket.Api`) khỏi phần xử lý tồn kho (`Booking.Worker`) thông qua **RabbitMQ** giúp hệ thống:
+Hệ thống cho phép người dùng tra cứu danh sách sự kiện, xem số vé còn lại theo thời gian thực, gửi yêu cầu đặt vé và theo dõi trạng thái xử lý bất đồng bộ. Việc tách phần tiếp nhận HTTP (`Ticket.Api`) khỏi phần xử lý tồn kho (`Booking.Worker`) và dịch vụ kiểm toán (`Audit.Worker`) thông qua **RabbitMQ** giúp hệ thống:
 - Không nghẽn luồng HTTP khi có tải đột biến (API trả ngay `202 Accepted` ở trạng thái `Pending`).
-- Chịu lỗi theo thời gian: Worker tắt tạm thời không làm mất yêu cầu (hàng đợi giữ lại); RabbitMQ tắt tạm thời không làm mất đơn (Outbox giữ lại).
+- Chịu lỗi theo thời gian: Worker tắt tạm thời không làm mất yêu cầu (hàng đợi bền vững giữ lại); RabbitMQ tắt tạm thời không làm mất đơn (`OutboxMessages` giữ lại kèm khóa `UPDLOCK, READPAST` cho đa instance API).
 - Mở rộng độc lập: Có thể tăng số lượng `Booking.Worker` (`--scale booking-worker=3`) theo mô hình *Competing Consumers* mà không cần sửa `Ticket.Api`.
+- Phát tán sự kiện bất đồng bộ (*Pub/Sub*): Sau khi đơn chuyển `Confirmed`, `Rejected` hoặc `Cancelled`, `BookingOutcomeEvent` đi qua Fanout Exchange `ticketing.events` tới đồng thời `Audit.Worker` (ghi bảng `AuditLogs`) và `RealtimeNotificationWorker` (đẩy SignalR tới mọi trình duyệt đang mở).
 
 ### Sơ đồ kiến trúc tổng thể
 
 ```mermaid
 flowchart LR
-    Client["Ticket.Client (Web App)"] -->|"HTTP/REST + CorrelationId"| Api["Ticket.Api (Minimal API)"]
-    Api -->|"Lưu Pending + OutboxMessage (Transaction)"| Db[("SQL Server 2022")]
-    Api -->|"OutboxPublisherWorker (Publisher Confirms)"| Exchange["RabbitMQ: ticketing.exchange"]
+    Client["Ticket.Client (Razor Pages + SignalR JS)"] -->|"HTTP/REST + CorrelationId"| Api["Ticket.Api (Minimal API + SignalR Hub)"]
+    Client -.->|"WebSocket/SignalR /hubs/tickets"| Api
+    Api -->|"Lưu Pending + OutboxMessage (Transaction)"| Db[("SQL Server 2022 (EF Core Migrations)")]
+    Api -->|"OutboxPublisherWorker (UPDLOCK, READPAST)"| Exchange["RabbitMQ: ticketing.exchange"]
     Exchange -->|"booking.requested"| Queue["Queue: booking.requests (durable)"]
     Queue -->|"BasicConsume + Manual ACK (prefetch=1)"| Worker["Booking.Worker"]
-    Queue -.->|"Vượt MaxRetries / Lỗi cấu trúc"| Dlx["ticketing.dlx -> booking.requests.dlq"]
-    Worker -->|"Atomic UPDATE + ProcessedMessages (Transaction)"| Db
+    Worker -->|"Lỗi tạm thời: Publish TTL Expiration"| RetryQ["ticketing.retry -> booking.requests.retry"]
+    RetryQ -.->|"Hết TTL (DLX về exchange chính)"| Exchange
+    Queue -.->|"Vượt MaxRetries / JSON lỗi"| Dlx["ticketing.dlx -> booking.requests.dlq"]
+    Worker -->|"Atomic UPDATE + ProcessedMessages + BookingOutcomeEvent Outbox"| Db
+    Api -->|"OutboxPublisherWorker (Fanout)"| EventsEx["ticketing.events (Fanout)"]
+    EventsEx -->|"Audit subscriber"| AuditQ["audit.booking.events"]
+    EventsEx -->|"SignalR subscriber (TTL 60s)"| RealtimeQ["realtime.booking.events"]
+    AuditQ -->|"Idempotent Consumer"| AuditWorker["Audit.Worker"]
+    AuditWorker -->|"INSERT AuditLogs + ProcessedMessages"| Db
+    RealtimeQ -->|"Broadcast InventoryUpdated & BookingStatusUpdated"| Api
 ```
 
 ---
 
 ## 2. Thiết kế cơ sở dữ liệu (ERD)
 
-Cơ sở dữ liệu sử dụng **SQL Server 2022**, gồm 5 bảng chính trong `TicketingDbContext`:
+Cơ sở dữ liệu sử dụng **SQL Server 2022** quản lý bằng **EF Core Migrations** (`InitialCreate`, `AddAuditLogsAndOutboxStatus`), gồm 6 bảng chính trong `TicketingDbContext`:
 
 ```mermaid
 erDiagram
@@ -74,6 +84,7 @@ erDiagram
         datetimeoffset CreatedAt
         datetimeoffset PublishedAt
         int RetryCount
+        bit IsFailed
         nvarchar LastError
     }
 
@@ -82,52 +93,62 @@ erDiagram
         nvarchar ConsumerName
         datetimeoffset ProcessedAt
     }
+
+    AuditLogs {
+        uniqueidentifier Id PK
+        nvarchar Action
+        uniqueidentifier BookingId
+        uniqueidentifier EventId
+        uniqueidentifier UserId
+        int Quantity
+        nvarchar Detail
+        nvarchar CorrelationId
+        datetimeoffset OccurredAt
+    }
 ```
 
 ### Điểm thiết kế quan trọng trên SQL Server
-- **Filtered Unique Index trên `Bookings`**:
-  - Tạo chỉ mục duy nhất trên `(UserId, EventId)` với điều kiện `[Status] = 'Pending'`.
-  - Tác dụng: Chống race condition khi người dùng nhấn đặt vé 2 lần liên tiếp cùng lúc cho cùng 1 sự kiện (request thứ hai nhận `409 Conflict`), nhưng vẫn cho phép người dùng mua thêm vé trong một đơn mới sau khi đơn trước đã `Confirmed`.
+- **Filtered Unique Index trên `Bookings`**: Tạo chỉ mục duy nhất trên `(UserId, EventId)` với điều kiện `[Status] = 'Pending'`. Chặn đặt trùng 2 lần liên tiếp cùng lúc (`409 Conflict`), nhưng vẫn cho phép đặt thêm đơn mới sau khi đơn trước đã xử lý xong.
+- **Execution Strategy cho Transaction**: Mọi giao dịch tường minh (`BeginTransactionAsync`) trong `BookingProcessor`, `BookingEndpoints.CancelBooking` và `OutboxPublisherWorker` đều được bọc qua `CreateExecutionStrategy().ExecuteAsync(...)` để tương thích hoàn toàn với `EnableRetryOnFailure`.
 
 ---
 
-## 3. Sơ đồ tuần tự luồng đặt vé bất đồng bộ
+## 3. Sơ đồ tuần tự luồng đặt vé & cập nhật thời gian thực
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng / Client
-    participant Api as Ticket.Api
+    actor User as Người dùng / Browser
+    participant Api as Ticket.Api & SignalR Hub
     participant Db as SQL Server
     participant Outbox as OutboxPublisherWorker
     participant Rmq as RabbitMQ
     participant Worker as Booking.Worker
+    participant Audit as Audit.Worker
 
     User->>Api: POST /bookings (EventId, UserId, Quantity)
     Api->>Db: Transaction: INSERT Bookings(Pending) + OutboxMessages
     Db-->>Api: Commit OK
     Api-->>User: 202 Accepted (BookingId, Status=Pending, X-Correlation-Id)
 
-    loop Mỗi 1s (khi có Outbox chưa gửi)
-        Outbox->>Db: SELECT OutboxMessages WHERE PublishedAt IS NULL
-        Outbox->>Rmq: BasicPublishAsync (Persistent=true, Publisher Confirms)
+    loop Outbox Pump (UPDLOCK, READPAST)
+        Outbox->>Db: SELECT TOP(20) WITH (UPDLOCK, READPAST)
+        Outbox->>Rmq: BasicPublishAsync -> ticketing.exchange / ticketing.events
         Rmq-->>Outbox: Broker ACK (Confirm)
-        Outbox->>Db: UPDATE OutboxMessages SET PublishedAt = NOW
+        Outbox->>Db: SET PublishedAt = NOW
     end
 
-    Rmq-->>Worker: Deliver message (prefetch=1, autoAck=false)
-    Worker->>Db: BeginTransaction + Check ProcessedMessages
-    Worker->>Db: UPDATE Events SET AvailableTickets -= Quantity WHERE AvailableTickets >= Quantity
-    alt affectedRows > 0
-        Worker->>Db: UPDATE Bookings SET Status = Confirmed
-    else affectedRows == 0
-        Worker->>Db: UPDATE Bookings SET Status = Rejected
-    end
-    Worker->>Db: INSERT ProcessedMessages(MessageId) + Commit
+    Rmq-->>Worker: Deliver BookingRequestedEvent (prefetch=1)
+    Worker->>Db: Check ProcessedMessages + Atomic UPDATE AvailableTickets >= Quantity
+    Worker->>Db: Update Booking + Insert Outbox(BookingOutcomeEvent) + ProcessedMessages -> Commit
     Worker-->>Rmq: BasicAckAsync
 
-    User->>Api: GET /bookings/{id}
-    Api->>Db: SELECT Booking
-    Api-->>User: 200 OK (Confirmed hoặc Rejected)
+    Outbox->>Rmq: Publish BookingOutcomeEvent -> ticketing.events (Fanout)
+    par Hai subscriber độc lập
+        Rmq-->>Audit: Deliver audit.booking.events -> Ghi AuditLogs (Idempotent)
+    and
+        Rmq-->>Api: Deliver realtime.booking.events -> Push InventoryUpdated & BookingStatusUpdated
+        Api-->>User: SignalR cập nhật UI trực tiếp không cần F5
+    end
 ```
 
 ---
@@ -139,7 +160,7 @@ stateDiagram-v2
     [*] --> Pending : POST /bookings (API tạo đơn)
     Pending --> Confirmed : Worker trừ vé thành công (AvailableTickets >= Quantity)
     Pending --> Rejected : Không đủ vé còn lại
-    Confirmed --> Cancelled : POST /bookings/{id}/cancel (hoàn trả AvailableTickets)
+    Confirmed --> Cancelled : POST /bookings/{id}/cancel (hoàn trả AvailableTickets nguyên tử)
     Rejected --> [*]
     Cancelled --> [*]
 ```
@@ -150,25 +171,24 @@ stateDiagram-v2
 
 | Thành phần / Tình huống lỗi | Cơ chế xử lý trong hệ thống | Kết quả đạt được |
 | :--- | :--- | :--- |
-| **API lưu DB xong thì RabbitMQ tắt** | **Outbox Pattern + Publisher Confirms** (`OutboxPublisherWorker`) | Đơn vẫn được lưu `Pending` và trả `202 Accepted`. Outbox lưu lỗi vào `LastError`, tự động đẩy bù ngay khi RabbitMQ bật lại. Đảm bảo giao nhận *at-least-once*. |
-| **Worker sập giữa chừng trước khi ACK** | **Manual ACK (`autoAck: false`)** + Queue `durable: true` + Message `Persistent` | DB chưa commit (tự rollback). RabbitMQ thấy mất kết nối của Worker nên giao lại thông điệp cho Worker khác xử lý tiếp. |
-| **Worker commit DB xong nhưng sập trước khi ACK** | **Idempotent Consumer** (bảng `ProcessedMessages` khóa chính `MessageId` trong cùng Transaction) | RabbitMQ gửi lại message lần 2 -> Worker thấy `MessageId` đã tồn tại (hoặc vi phạm PK và rollback) -> bỏ qua và gửi `BasicAckAsync`, không bao giờ trừ vé 2 lần. |
-| **2 người đặt cùng lúc 1 vé cuối cùng** | **Cập nhật nguyên tử** `ExecuteUpdateAsync` với điều kiện `AvailableTickets >= Quantity` | SQL Server khóa dòng khi cập nhật: đúng 1 giao dịch có `affectedRows = 1` (`Confirmed`), giao dịch còn lại `affectedRows = 0` (`Rejected`), tồn kho luôn >= 0. |
-| **Message lỗi cấu trúc hoặc lỗi lặp nhiều lần** | **Bounded Retry (`x-retry-count`) + Dead-Letter Queue (`booking.requests.dlq`)** | Thử lại tối đa `MaxRetries` (mặc định 3 lần). Vượt ngưỡng hoặc JSON hỏng sẽ `BasicNack(requeue: false)` chuyển sang DLQ để tránh kẹt hàng đợi chính. |
-| **Truy vết log xuyên suốt các service** | **Correlation ID** (`X-Correlation-Id` -> `OutboxMessage` -> RabbitMQ Header -> Worker Log Scope) | Tìm theo 1 `CorrelationId` là thấy toàn bộ vết từ lúc API tiếp nhận đến lúc Worker xử lý xong. |
+| **API lưu DB xong thì RabbitMQ tắt** | **Outbox Pattern + `UPDLOCK, READPAST` + `IsFailed`** | Đơn vẫn lưu `Pending` và trả `202 Accepted`. Một message lỗi vượt ngưỡng (`IsFailed = 1` sau 10 lần) không chặn các message sau trong batch; tự đẩy bù khi RabbitMQ bật lại. |
+| **Worker gặp lỗi tạm thời khi xử lý** | **Delayed Retry Queue (`booking.requests.retry` TTL+DLX)** + kênh publish riêng | Không block consumer bằng `Task.Delay`; message chờ theo `RetryDelayMs * nextRetryCount` trên RabbitMQ rồi tự quay lại `booking.requests` với `x-retry-count`. |
+| **Worker commit DB xong nhưng sập trước ACK** | **Idempotent Consumer** (`ProcessedMessages` cho cả `Booking.Worker` và `Audit.Worker`) | Message giao lại lần 2 bị bỏ qua an toàn, không bao giờ trừ vé hoặc ghi trùng `AuditLogs`. |
+| **Nhiều người đặt / hủy cùng lúc** | **Cập nhật nguyên tử** `ExecuteUpdateAsync` (`AvailableTickets >= Quantity` / `Status == Confirmed`) | SQL Server khóa dòng khi cập nhật: 100 request tranh 10 vé -> đúng 10 `Confirmed`, 90 `Rejected`, tồn kho luôn `>= 0`. |
+| **Message hỏng vượt số lần thử lại** | **Dead-Letter Queue** (`booking.requests.dlq`, `audit.booking.events.dlq`) + **Trang Giám sát `/System`** | Có thể xem trước danh sách message trong DLQ (`Peek`) và nhấn **Replay** để reset `x-retry-count = 0` đưa vào xử lý bù. |
+| **Truy vết & Giám sát tập trung** | **Serilog + `CorrelationId` scope + `/health` (DB + RabbitMQ)** | Log có cấu trúc xuyên suốt 4 service .NET; Docker `HEALTHCHECK` kiểm tra sức khỏe tự động cho toàn bộ 6 container. |
 
 ---
 
-## 6. Kịch bản kiểm thử thực tế (Demo khi thi)
+## 6. Kịch bản & Bằng chứng kiểm thử
 
 ### A. Kiểm thử tự động (`dotnet test`)
-- `Ticket.Api.Tests`: 8 test cases kiểm tra `GET /events`, `GET /events/{id}`, `GET /users`, `POST /bookings` (`202 Accepted`, validation, chặn trùng `Pending`, `OutboxMessage`), `POST /bookings/{id}/cancel`, `GET /health`, và `OutboxPublisherWorker` (khi broker sống & khi broker chết).
-- `Booking.Worker.Tests`: 8 test cases kiểm tra `BookingProcessor` (đủ vé, thiếu vé, gửi trùng `MessageId`, **2 luồng tranh chấp vé cuối cùng**), `DeliveryRetryHelper` (tăng `x-retry-count`, chuyển DLQ khi vượt ngưỡng) và `WorkerHealthCheck`.
+- `Ticket.Api.Tests` (**15 tests**): `GET /events`, `GET /events/{id}`, `GET /users`, `POST /bookings`, `POST /bookings/{id}/cancel` (gồm race condition 2 request hủy đồng thời), SignalR `/hubs/tickets/negotiate` + CORS credentials, `/system/overview`, `/system/audit-logs`, `/health` (200 Healthy và 503 khi RabbitMQ lỗi), và `OutboxPublisherWorker` (retry/tiếp tục batch/`IsFailed`, fanout routing).
+- `Booking.Worker.Tests` (**11 tests**): `BookingProcessor` (đủ vé, hết vé, trùng `MessageId`, race 2 luồng, **stress test 100 request đồng thời tranh 5 vé**, tạo `BookingOutcomeEvent` outbox), `DeliveryRetryHelper` (header & `Expiration` TTL), `WorkerHealthCheck`.
+- `Audit.Worker.Tests` (**4 tests**): Ghi `AuditLogs` cho `Confirmed` / `Rejected` / `Cancelled` và idempotency chống trùng `MessageId`.
 
-### B. Kịch bản kiểm thử hệ thống với Docker Compose
-1. **Khởi động hệ thống**: `docker compose up --build -d` -> Kiểm tra `docker compose ps` thấy `sqlserver`, `rabbitmq`, `booking-worker` đều `(healthy)`.
-2. **Test luồng chuẩn**: Gọi `POST /bookings` cho sự kiện bình thường -> nhận `202 Pending`, sau 1–2s gọi `GET /bookings/{id}` thấy chuyển `Confirmed`, `AvailableTickets` giảm đúng `Quantity`.
-3. **Test hết vé**: Gọi `POST /bookings` cho sự kiện còn `0` vé (hoặc đặt vượt số vé còn lại) -> Worker chuyển thành `Rejected` kèm lý do rõ ràng.
-4. **Test Worker dừng hoạt động**: `docker compose stop booking-worker` -> gửi 3 request `POST /bookings` -> mở RabbitMQ UI (`http://localhost:15672`) thấy `Ready = 3` trong `booking.requests` -> chạy `docker compose start booking-worker` -> cả 3 đơn tự động được xử lý xong.
-5. **Test RabbitMQ tạm dừng**: `docker compose stop rabbitmq` -> gửi `POST /bookings` -> API vẫn trả `202 Pending`, kiểm tra SSMS thấy bản ghi nằm trong `OutboxMessages` với `PublishedAt = NULL` -> chạy `docker compose start rabbitmq` -> sau vài giây `PublishedAt` được điền và Worker xác nhận đơn.
-6. **Test mở rộng nhiều Worker**: `docker compose up -d --scale booking-worker=3` -> gửi hàng loạt request và quan sát log các container worker nhận chia đều từng message (`prefetchCount = 1`).
+### B. Kiểm thử phân tán trực tiếp trên Docker (`tests/verify-distributed-resilience.ps1`)
+1. **100 request HTTP đồng thời tranh 10 vé**: `Confirmed = 10`, `Rejected = 90`, `AvailableTickets = 0`, `AuditLogs = 100`.
+2. **Tắt `booking-worker` -> gửi 3 đơn -> bật lại**: 3 message nằm an toàn trong queue `booking.requests`; khi worker bật lại cả 3 đơn chuyển `Confirmed` (`AvailableTickets: 10 -> 4`), không mất đơn.
+3. **Tắt `rabbitmq` -> gửi đơn qua API -> bật lại**: API vẫn trả `202 Accepted`, `OutboxMessages` lưu tạm với `PublishedAt = NULL`; khi RabbitMQ bật lại Outbox đẩy bù và đơn chuyển `Confirmed`.
+4. **Scale `booking-worker=3`**: Cả 3 worker containers ở trạng thái `healthy` và log ghi nhận chia tải message giữa 3 worker instances (`prefetch = 1`).

@@ -23,6 +23,25 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (modalEl && typeof bootstrap !== 'undefined') {
         const modal = new bootstrap.Modal(modalEl);
+        let isHiding = false;
+        let reopenRequested = false;
+
+        modalEl.addEventListener('hide.bs.modal', () => {
+            isHiding = true;
+        });
+
+        modalEl.addEventListener('hidden.bs.modal', () => {
+            isHiding = false;
+            if (reopenRequested) {
+                reopenRequested = false;
+                modal.show();
+                return;
+            }
+            if (pendingForm && pendingForm.dataset.confirmed !== 'true') {
+                pendingForm = null;
+            }
+        });
+
         document.querySelectorAll('form[data-confirm-message]').forEach((form) => {
             form.addEventListener('submit', (e) => {
                 if (form.dataset.confirmed === 'true') {
@@ -33,16 +52,22 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (modalMessage) {
                     modalMessage.textContent = form.getAttribute('data-confirm-message') || 'Bạn có chắc muốn thực hiện thao tác này?';
                 }
-                modal.show();
+                if (isHiding) {
+                    reopenRequested = true;
+                } else {
+                    modal.show();
+                }
             });
         });
 
         if (modalConfirmBtn) {
             modalConfirmBtn.addEventListener('click', () => {
                 if (!pendingForm) return;
-                pendingForm.dataset.confirmed = 'true';
+                const targetForm = pendingForm;
+                targetForm.dataset.confirmed = 'true';
+                reopenRequested = false;
                 modal.hide();
-                pendingForm.requestSubmit();
+                targetForm.requestSubmit();
             });
         }
     }
