@@ -154,12 +154,12 @@
             </div>
 
             <div class="d-flex flex-wrap gap-2">
-                <form method="get" class="d-flex gap-2">
+                <form method="get" class="d-flex flex-wrap gap-2 flex-grow-1">
                     <input type="hidden" name="bookingStatus" value="@Model.BookingStatus" />
                     <input type="hidden" name="bookingEventId" value="@Model.BookingEventId" />
                     <input type="hidden" name="bookingSearch" value="@Model.BookingSearch" />
                     <input type="text" name="eventSearch" value="@Model.EventSearch"
-                           class="form-control form-control-sm" style="min-width: 220px;"
+                           class="form-control form-control-sm flex-grow-1" style="min-width: 180px;"
                            placeholder="Tìm tên, địa điểm sự kiện..." aria-label="Tìm kiếm sự kiện quản trị" />
                     <button type="submit" class="btn btn-outline-primary btn-sm">Tìm</button>
                     @if (!string.IsNullOrWhiteSpace(Model.EventSearch))
@@ -199,7 +199,7 @@
                         @foreach (var ev in Model.Events)
                         {
                             var imgUrl = UiFormatters.ResolveEventImageUrl(ev.ImageUrl, ev.Category);
-                            var vnTime = ev.EventDate.ToOffset(TimeSpan.FromHours(7));
+                            var vnTime = UiFormatters.ToVietnamTime(ev.EventDate);
                             var dateInputVal = vnTime.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture);
 
                             <tr>
@@ -241,6 +241,7 @@
                                                 data-event-total="@ev.TotalTickets"
                                                 data-event-price="@ev.Price.ToString("0.##", CultureInfo.InvariantCulture)"
                                                 data-event-image="@imgUrl"
+                                                data-event-description="@ev.Description"
                                                 data-event-open="@(ev.IsOpen ? "true" : "false")">
                                             Sửa
                                         </button>
@@ -277,6 +278,7 @@
                id="adminExportCsvBtn"
                asp-page="/Admin/Index"
                asp-page-handler="ExportCsv"
+               asp-route-eventSearch="@Model.EventSearch"
                asp-route-bookingStatus="@Model.BookingStatus"
                asp-route-bookingEventId="@Model.BookingEventId"
                asp-route-bookingSearch="@Model.BookingSearch">
@@ -422,7 +424,7 @@
 
                         <div class="col-md-7">
                             <label class="form-label fw-semibold" for="adminEventVenueInput">Địa điểm &amp; Tỉnh/Thành *</label>
-                            <input id="adminEventVenueInput" name="EventForm.Venue" class="form-control" required maxlength="300"
+                            <input id="adminEventVenueInput" name="EventForm.Venue" class="form-control" required maxlength="200"
                                    placeholder="VD: Nhà hát Lớn Hà Nội, Hà Nội" />
                         </div>
                         <div class="col-md-5">
@@ -440,7 +442,7 @@
                         <div class="col-md-4">
                             <label class="form-label fw-semibold" for="adminEventPriceInput">Giá vé (VNĐ) *</label>
                             <input id="adminEventPriceInput" name="EventForm.Price" type="number"
-                                   class="form-control" required min="0" step="1000" value="150000" />
+                                   class="form-control" required min="0" max="1000000000" step="1" value="150000" />
                         </div>
                         <div class="col-md-4 d-flex align-items-end">
                             <div class="form-check form-switch mb-2">
@@ -482,7 +484,7 @@
 
                         <div class="col-12">
                             <label class="form-label fw-semibold" for="adminEventDescInput">Mô tả chi tiết</label>
-                            <textarea id="adminEventDescInput" name="EventForm.Description" rows="3" maxlength="2000"
+                            <textarea id="adminEventDescInput" name="EventForm.Description" rows="3" maxlength="1000"
                                       class="form-control" placeholder="Nội dung chương trình, diễn giả hoặc quyền lợi vé..."></textarea>
                         </div>
                     </div>

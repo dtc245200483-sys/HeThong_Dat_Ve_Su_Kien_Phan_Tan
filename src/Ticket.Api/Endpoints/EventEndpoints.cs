@@ -61,7 +61,7 @@ public static class EventEndpoints
             int? pageSize,
             CancellationToken ct) =>
         {
-            var safePageSize = Math.Clamp(pageSize ?? 6, 1, 24);
+            var safePageSize = Math.Clamp(pageSize ?? 6, 1, 50);
             var requestedPage = Math.Max(1, page ?? 1);
 
             var filteredQuery = ApplyFiltersAndSort(
@@ -185,7 +185,7 @@ public static class EventEndpoints
 
         if (toDate.HasValue)
         {
-            var effectiveTo = toDate.Value.TimeOfDay == TimeSpan.Zero
+            var effectiveTo = toDate.Value.TimeOfDay == TimeSpan.Zero && toDate.Value <= DateTimeOffset.MaxValue.AddDays(-1)
                 ? toDate.Value.AddDays(1).AddTicks(-1)
                 : toDate.Value;
             query = query.Where(e => e.EventDate <= effectiveTo);
@@ -206,7 +206,7 @@ public static class EventEndpoints
             "date_desc" => query.OrderByDescending(e => e.EventDate),
             "price_asc" => query.OrderBy(e => e.Price).ThenBy(e => e.EventDate),
             "price_desc" => query.OrderByDescending(e => e.Price).ThenBy(e => e.EventDate),
-            "available_desc" => query.OrderByDescending(e => e.AvailableTickets).ThenBy(e => e.EventDate),
+            "available_desc" or "tickets_desc" => query.OrderByDescending(e => e.AvailableTickets).ThenBy(e => e.EventDate),
             _ => query.OrderBy(e => e.EventDate)
         };
     }

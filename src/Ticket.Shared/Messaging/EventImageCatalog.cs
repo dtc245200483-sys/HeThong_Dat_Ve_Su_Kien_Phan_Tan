@@ -31,7 +31,7 @@ public static class EventImageCatalog
         }
 
         var trimmed = imageUrl.Trim();
-        if (trimmed.StartsWith('/') && !trimmed.StartsWith("//"))
+        if (trimmed.StartsWith('/') && !trimmed.StartsWith("//") && !trimmed.StartsWith("/\\"))
         {
             return trimmed;
         }

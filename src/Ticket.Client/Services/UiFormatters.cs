@@ -83,4 +83,46 @@ public static class UiFormatters
 
     public static string ResolveEventImageUrl(string? imageUrl, string? category) =>
         Ticket.Shared.Messaging.EventImageCatalog.ResolveFallbackUrl(imageUrl, category);
+
+    public static DateTimeOffset ToVietnamTime(DateTimeOffset value) =>
+        value.ToOffset(TimeSpan.FromHours(7));
+
+    public sealed record EventStatusPresentation(
+        bool IsClosed,
+        bool IsSoldOut,
+        int RatioPercent,
+        string BadgeClass,
+        string BadgeText,
+        string BarColor);
+
+    public static EventStatusPresentation GetEventStatusPresentation(
+        bool isOpen,
+        int availableTickets,
+        int totalTickets,
+        bool isDetailsPage = false)
+    {
+        var isClosed = !isOpen;
+        var isSoldOut = availableTickets <= 0;
+        var isLowStock = isOpen && availableTickets > 0 && availableTickets <= 3;
+        var ratio = totalTickets > 0 ? (int)Math.Round(availableTickets * 100.0 / totalTickets) : 0;
+
+        var badgeClass = isClosed
+            ? "et-status-cancelled"
+            : isSoldOut
+                ? "et-status-rejected"
+                : isLowStock
+                    ? "et-status-pending"
+                    : "et-status-confirmed";
+
+        var badgeText = isClosed
+            ? "Tạm đóng bán"
+            : isSoldOut
+                ? "Đã hết vé"
+                : isLowStock
+                    ? (isDetailsPage ? $"Chỉ còn {availableTickets} vé cuối" : $"Chỉ còn {availableTickets} vé")
+                    : (isDetailsPage ? $"Còn {availableTickets} / {totalTickets} vé" : $"Còn {availableTickets}/{totalTickets} vé");
+
+        var barColor = isClosed ? "#64748b" : isSoldOut ? "#dc2626" : isLowStock ? "#d97706" : "#16a34a";
+        return new EventStatusPresentation(isClosed, isSoldOut, ratio, badgeClass, badgeText, barColor);
+    }
 }

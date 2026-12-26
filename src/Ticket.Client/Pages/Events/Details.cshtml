@@ -23,26 +23,14 @@
 else if (Model.Event is not null)
 {
     var ev = Model.Event;
-    var isClosed = !ev.IsOpen;
-    var isSoldOut = ev.AvailableTickets <= 0;
-    var isLowStock = ev.IsOpen && ev.AvailableTickets > 0 && ev.AvailableTickets <= 3;
-    var ratio = ev.TotalTickets > 0 ? (int)Math.Round(ev.AvailableTickets * 100.0 / ev.TotalTickets) : 0;
-    var stockClass = isClosed
-        ? "et-status-cancelled"
-        : isSoldOut
-            ? "et-status-rejected"
-            : isLowStock
-                ? "et-status-pending"
-                : "et-status-confirmed";
-    var stockText = isClosed
-        ? "Tạm đóng bán"
-        : isSoldOut
-            ? "Đã hết vé"
-            : isLowStock
-                ? $"Chỉ còn {ev.AvailableTickets} vé cuối"
-                : $"Còn {ev.AvailableTickets} / {ev.TotalTickets} vé";
-    var barColor = isClosed ? "#64748b" : isSoldOut ? "#dc2626" : isLowStock ? "#d97706" : "#16a34a";
-    var localDate = ev.EventDate.ToLocalTime();
+    var status = UiFormatters.GetEventStatusPresentation(ev.IsOpen, ev.AvailableTickets, ev.TotalTickets, isDetailsPage: true);
+    var isClosed = status.IsClosed;
+    var isSoldOut = status.IsSoldOut;
+    var ratio = status.RatioPercent;
+    var stockClass = status.BadgeClass;
+    var stockText = status.BadgeText;
+    var barColor = status.BarColor;
+    var localDate = UiFormatters.ToVietnamTime(ev.EventDate);
     var coverUrl = UiFormatters.ResolveEventImageUrl(ev.ImageUrl, ev.Category);
 
     <section class="et-page-header"

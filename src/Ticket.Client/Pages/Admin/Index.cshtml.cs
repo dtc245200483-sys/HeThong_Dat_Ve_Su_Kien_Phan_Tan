@@ -11,8 +11,8 @@ namespace Ticket.Client.Pages.AdminPanel;
 public class IndexModel(TicketApiClient apiClient) : PageModel
 {
     public AdminDashboardDto? Dashboard { get; private set; }
-    public List<EventSummaryDto> Events { get; private set; } = [];
-    public List<EventSummaryDto> AllEventChoices { get; private set; } = [];
+    public List<EventDetailDto> Events { get; private set; } = [];
+    public List<EventDetailDto> AllEventChoices { get; private set; } = [];
     public List<BookingDetailDto> Bookings { get; private set; } = [];
     public string? ConnectionWarning { get; private set; }
 
@@ -36,26 +36,17 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
         await LoadAdminDataAsync(ct);
     }
 
-    public async Task<IActionResult> OnGetEventJsonAsync(Guid id, CancellationToken ct)
-    {
-        var result = await apiClient.GetEventByIdAsync(id, ct);
-        if (!result.IsSuccess || result.Data is null)
-        {
-            return new JsonResult(new { found = false, description = string.Empty });
-        }
-
-        return new JsonResult(new
-        {
-            found = true,
-            description = result.Data.Description
-        });
-    }
-
     public async Task<IActionResult> OnPostSaveEventAsync(CancellationToken ct)
     {
         if (!ModelState.IsValid)
         {
             TempData["ErrorMessage"] = "Vui lòng kiểm tra đầy đủ thông tin bắt buộc của sự kiện.";
+            return RedirectToAdmin();
+        }
+
+        if (EventForm.EventDateLocal.Year is < 1900 or > 2100)
+        {
+            TempData["ErrorMessage"] = "Thời gian diễn ra sự kiện phải trong giai đoạn 1900–2100.";
             return RedirectToAdmin();
         }
 
@@ -212,7 +203,7 @@ public class EventFormInput
     public string Title { get; set; } = string.Empty;
 
     [Required]
-    [MaxLength(300)]
+    [MaxLength(200)]
     public string Venue { get; set; } = string.Empty;
 
     public DateTime EventDateLocal { get; set; } = DateTime.Today.AddDays(30).AddHours(19);
@@ -221,7 +212,7 @@ public class EventFormInput
     [MaxLength(100)]
     public string Category { get; set; } = "Âm nhạc";
 
-    [MaxLength(2000)]
+    [MaxLength(1000)]
     public string? Description { get; set; }
 
     [Range(1, 1_000_000)]

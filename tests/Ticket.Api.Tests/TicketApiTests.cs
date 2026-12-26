@@ -557,7 +557,16 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
         var clamped = await _client.GetFromJsonAsync<PagedEventsDto>("/events/paged?page=0&pageSize=999");
         Assert.NotNull(clamped);
         Assert.Equal(1, clamped.Page);
-        Assert.Equal(24, clamped.PageSize);
+        Assert.Equal(50, clamped.PageSize);
+
+        var aliasSort = await _client.GetFromJsonAsync<List<EventSummaryDto>>(
+            "/events?sortBy=tickets_desc&toDate=9999-12-31T00:00:00Z");
+        Assert.NotNull(aliasSort);
+        Assert.NotEmpty(aliasSort);
+        for (var i = 1; i < aliasSort.Count; i++)
+        {
+            Assert.True(aliasSort[i - 1].AvailableTickets >= aliasSort[i].AvailableTickets);
+        }
     }
 
     [Fact]
@@ -568,7 +577,7 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
             "Nhà hát Test, Hà Nội",
             DateTimeOffset.UtcNow.AddDays(40),
             "Âm nhạc",
-            "Mô tả test CRUD",
+            "Mô tả chi tiết test CRUD",
             10,
             120000m,
             "/images/events/concert-stage.jpg",
@@ -578,53 +587,98 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
         Assert.Equal(HttpStatusCode.Created, createRes.StatusCode);
         var created = await createRes.Content.ReadFromJsonAsync<EventDetailDto>();
         Assert.NotNull(created);
-        Assert.Equal("/images/events/concert-stage.jpg", created.ImageUrl);
-        Assert.True(created.IsOpen);
-        Assert.Equal(10, created.AvailableTickets);
-
-        Guid testUserId;
-        using (var scope = _factory.Services.CreateScope())
+        try
         {
-            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
-            var entity = await db.Events.FindAsync(created.Id);
-            Assert.NotNull(entity);
-            entity.AvailableTickets = 6; // 4 allocated
-            testUserId = await db.Users.OrderBy(u => u.Id).Select(u => u.Id).FirstAsync();
-            await db.SaveChangesAsync();
+            Assert.Equal("/images/events/concert-stage.jpg", created.ImageUrl);
+            Assert.True(created.IsOpen);
+            Assert.Equal(10, created.AvailableTickets);
+
+            var adminList = await _client.GetFromJsonAsync<List<EventDetailDto>>("/admin/events?search=Test%20Event%20CRUD");
+            Assert.NotNull(adminList);
+            var listed = Assert.Single(adminList, e => e.Id == created.Id);
+            Assert.Equal("Mô tả chi tiết test CRUD", listed.Description);
+
+            Guid testUserId;
+            using (var scope = _factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+                var entity = await db.Events.FindAsync(created.Id);
+                Assert.NotNull(entity);
+                entity.AvailableTickets = 6; // 4 allocated
+                testUserId = await db.Users.OrderBy(u => u.Id).Select(u => u.Id).FirstAsync();
+                await db.SaveChangesAsync();
+            }
+
+            var invalidUpdateRes = await _client.PutAsJsonAsync(
+                $"/admin/events/{created.Id}",
+                createReq with { TotalTickets = 3 });
+            Assert.Equal(HttpStatusCode.BadRequest, invalidUpdateRes.StatusCode);
+
+            var validUpdateRes = await _client.PutAsJsonAsync(
+                $"/admin/events/{created.Id}",
+                createReq with { TotalTickets = 12, Price = 150000m });
+            Assert.Equal(HttpStatusCode.OK, validUpdateRes.StatusCode);
+            var updated = await validUpdateRes.Content.ReadFromJsonAsync<EventDetailDto>();
+            Assert.NotNull(updated);
+            Assert.Equal(12, updated.TotalTickets);
+            Assert.Equal(8, updated.AvailableTickets);
+            Assert.Equal(150000m, updated.Price);
+
+            var toggleOffRes = await _client.PatchAsync($"/admin/events/{created.Id}/toggle-open", null);
+            Assert.Equal(HttpStatusCode.OK, toggleOffRes.StatusCode);
+            var toggledOff = await toggleOffRes.Content.ReadFromJsonAsync<EventDetailDto>();
+            Assert.NotNull(toggledOff);
+            Assert.False(toggledOff.IsOpen);
+
+            var closedBookRes = await _client.PostAsJsonAsync("/bookings", new CreateBookingRequest(
+                created.Id,
+                testUserId,
+                1));
+            Assert.Equal(HttpStatusCode.Conflict, closedBookRes.StatusCode);
+
+            var toggleOnRes = await _client.PatchAsync($"/admin/events/{created.Id}/toggle-open", null);
+            Assert.Equal(HttpStatusCode.OK, toggleOnRes.StatusCode);
+            var toggledOn = await toggleOnRes.Content.ReadFromJsonAsync<EventDetailDto>();
+            Assert.NotNull(toggledOn);
+            Assert.True(toggledOn.IsOpen);
         }
+        finally
+        {
+            using var cleanupScope = _factory.Services.CreateScope();
+            var cleanupDb = cleanupScope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            var ev = await cleanupDb.Events.FindAsync(created.Id);
+            if (ev is not null)
+            {
+                cleanupDb.Events.Remove(ev);
+                await cleanupDb.SaveChangesAsync();
+            }
+        }
+    }
 
-        var invalidUpdateRes = await _client.PutAsJsonAsync(
-            $"/admin/events/{created.Id}",
-            createReq with { TotalTickets = 3 });
-        Assert.Equal(HttpStatusCode.BadRequest, invalidUpdateRes.StatusCode);
+    [Fact]
+    public async Task AdminEndpoints_RejectOversizedSchemaFieldsNegativeOrExcessivePriceAndUnsafeUrls()
+    {
+        var baseReq = new UpsertEventRequest(
+            "Valid Title",
+            "Hà Nội",
+            DateTimeOffset.UtcNow.AddDays(30),
+            "Âm nhạc",
+            "Valid desc",
+            10,
+            100000m,
+            "/images/events/concert-stage.jpg",
+            true);
 
-        var validUpdateRes = await _client.PutAsJsonAsync(
-            $"/admin/events/{created.Id}",
-            createReq with { TotalTickets = 12, Price = 150000m });
-        Assert.Equal(HttpStatusCode.OK, validUpdateRes.StatusCode);
-        var updated = await validUpdateRes.Content.ReadFromJsonAsync<EventDetailDto>();
-        Assert.NotNull(updated);
-        Assert.Equal(12, updated.TotalTickets);
-        Assert.Equal(8, updated.AvailableTickets);
-        Assert.Equal(150000m, updated.Price);
+        var longVenue = new string('A', 201);
+        var longDesc = new string('D', 1001);
+        var longImg = "/" + new string('x', 500);
 
-        var toggleOffRes = await _client.PatchAsync($"/admin/events/{created.Id}/toggle-open", null);
-        Assert.Equal(HttpStatusCode.OK, toggleOffRes.StatusCode);
-        var toggledOff = await toggleOffRes.Content.ReadFromJsonAsync<EventDetailDto>();
-        Assert.NotNull(toggledOff);
-        Assert.False(toggledOff.IsOpen);
-
-        var closedBookRes = await _client.PostAsJsonAsync("/bookings", new CreateBookingRequest(
-            created.Id,
-            testUserId,
-            1));
-        Assert.Equal(HttpStatusCode.Conflict, closedBookRes.StatusCode);
-
-        var toggleOnRes = await _client.PatchAsync($"/admin/events/{created.Id}/toggle-open", null);
-        Assert.Equal(HttpStatusCode.OK, toggleOnRes.StatusCode);
-        var toggledOn = await toggleOnRes.Content.ReadFromJsonAsync<EventDetailDto>();
-        Assert.NotNull(toggledOn);
-        Assert.True(toggledOn.IsOpen);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync("/admin/events", baseReq with { Venue = longVenue })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync("/admin/events", baseReq with { Description = longDesc })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync("/admin/events", baseReq with { ImageUrl = longImg })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync("/admin/events", baseReq with { ImageUrl = "/\\evil.com/x.jpg" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync("/admin/events", baseReq with { Price = 1_500_000_000m })).StatusCode);
+        Assert.Null(Ticket.Shared.Messaging.EventImageCatalog.NormalizeSafeUrl("/\\evil.com/x.jpg"));
     }
 
     [Fact]

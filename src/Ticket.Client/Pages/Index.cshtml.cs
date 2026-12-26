@@ -125,11 +125,11 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
     {
         var (minPrice, maxPrice) = ResolvePriceBounds(PriceRange);
         var vnOffset = TimeSpan.FromHours(7);
-        DateTimeOffset? fromOffset = FromDate.HasValue
-            ? new DateTimeOffset(DateTime.SpecifyKind(FromDate.Value.Date, DateTimeKind.Unspecified), vnOffset)
+        DateTimeOffset? fromOffset = FromDate is { Year: >= 1900 and <= 2100 } fd
+            ? new DateTimeOffset(DateTime.SpecifyKind(fd.Date, DateTimeKind.Unspecified), vnOffset)
             : null;
-        DateTimeOffset? toOffset = ToDate.HasValue
-            ? new DateTimeOffset(DateTime.SpecifyKind(ToDate.Value.Date, DateTimeKind.Unspecified), vnOffset)
+        DateTimeOffset? toOffset = ToDate is { Year: >= 1900 and <= 2100 } td
+            ? new DateTimeOffset(DateTime.SpecifyKind(td.Date, DateTimeKind.Unspecified), vnOffset)
             : null;
 
         var pagedTask = apiClient.GetPagedEventsAsync(
@@ -141,7 +141,7 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
             fromDate: fromOffset,
             toDate: toOffset,
             onlyAvailable: OnlyAvailable ? true : null,
-            onlyOpen: null,
+            onlyOpen: OnlyAvailable ? true : null,
             sortBy: SortBy,
             page: CurrentPage,
             pageSize: DefaultPageSize,

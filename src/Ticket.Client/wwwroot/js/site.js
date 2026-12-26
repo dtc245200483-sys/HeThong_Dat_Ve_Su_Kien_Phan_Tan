@@ -216,6 +216,36 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
 
+        // Update Featured Strip banner if matching
+        const featBanner = document.querySelector('[data-featured-event]');
+        if (featBanner && (featBanner.getAttribute('data-featured-event') || '').toLowerCase() === normalizedId) {
+            const prevAvail = Number(featBanner.getAttribute('data-available-tickets') || '0');
+            const prevTotal = Number(featBanner.getAttribute('data-total-tickets') || '0');
+            const prevOpen = featBanner.getAttribute('data-is-open') !== 'false';
+
+            const availableTickets = typeof availableOverride === 'number' ? availableOverride : prevAvail;
+            const totalTickets = typeof totalOverride === 'number' ? totalOverride : prevTotal;
+            const isOpen = typeof isOpenOverride === 'boolean' ? isOpenOverride : prevOpen;
+
+            featBanner.setAttribute('data-available-tickets', String(availableTickets));
+            featBanner.setAttribute('data-total-tickets', String(totalTickets));
+            featBanner.setAttribute('data-is-open', isOpen ? 'true' : 'false');
+
+            const ui = getEventPresentation(availableTickets, totalTickets, isOpen, false);
+            const featBadge = featBanner.querySelector('[data-featured-badge]');
+            if (featBadge) {
+                featBadge.className = `et-status-pill ${ui.stockClass}`;
+                featBadge.textContent = isOpen ? 'Sự kiện nổi bật' : ui.stockText;
+            }
+            const featSub = featBanner.querySelector('[data-featured-sub]');
+            if (featSub) {
+                const venuePart = (featSub.textContent || '').split('·')[0].trim();
+                featSub.textContent = isOpen
+                    ? `${venuePart} · Còn ${availableTickets}/${totalTickets} vé`
+                    : `${venuePart} · Tạm đóng bán`;
+            }
+        }
+
         // Update Event Details page if matching
         const detailsHeader = document.querySelector('[data-event-details]');
         if (detailsHeader && (detailsHeader.getAttribute('data-event-details') || '').toLowerCase() === normalizedId) {
@@ -370,10 +400,17 @@ document.addEventListener('DOMContentLoaded', () => {
         const descInput = document.getElementById('adminEventDescInput');
         const saveBtn = document.getElementById('adminSaveEventBtn');
 
+        const isSafeImageUrl = (url) => {
+            const clean = (url || '').trim();
+            if (!clean) return false;
+            if (clean.startsWith('/') && !clean.startsWith('//') && !clean.startsWith('/\\')) return true;
+            return /^https?:\/\/[^/\s]+/i.test(clean);
+        };
+
         const syncPreviewFromUrl = (url) => {
             const clean = (url || '').trim();
             if (imgPreview) {
-                imgPreview.src = clean || '/images/events/concert-stage.jpg';
+                imgPreview.src = isSafeImageUrl(clean) ? clean : '/images/events/concert-stage.jpg';
             }
             if (presetSelect) {
                 const match = Array.from(presetSelect.options).find((opt) => opt.value === clean);
@@ -417,7 +454,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         document.querySelectorAll('[data-admin-open-edit]').forEach((btn) => {
-            btn.addEventListener('click', async () => {
+            btn.addEventListener('click', () => {
                 const evId = btn.getAttribute('data-event-id') || '';
                 if (modalTitle) modalTitle.textContent = 'Chỉnh sửa sự kiện';
                 if (idInput) idInput.value = evId;
@@ -431,26 +468,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 const evImg = btn.getAttribute('data-event-image') || '/images/events/concert-stage.jpg';
                 if (imgUrlInput) imgUrlInput.value = evImg;
                 syncPreviewFromUrl(evImg);
-                if (descInput) descInput.value = '';
+                if (descInput) descInput.value = btn.getAttribute('data-event-description') || '';
+                if (saveBtn) saveBtn.disabled = false;
 
                 showAdminModal();
-
-                if (evId && descInput) {
-                    if (saveBtn) saveBtn.disabled = true;
-                    try {
-                        const res = await fetch(`/Admin?handler=EventJson&id=${encodeURIComponent(evId)}`, { cache: 'no-store' });
-                        if (res.ok) {
-                            const data = await res.json();
-                            if (idInput && idInput.value === evId) {
-                                descInput.value = data.description || '';
-                            }
-                        }
-                    } catch {
-                        // Leave empty if transient network issue
-                    } finally {
-                        if (saveBtn) saveBtn.disabled = false;
-                    }
-                }
             });
         });
     }

@@ -33,33 +33,42 @@ public static class AdminEndpoints
                 })
                 .ToListAsync(ct);
 
-            var bookings = await db.Bookings
+            var bookingGroups = await db.Bookings
                 .AsNoTracking()
-                .Select(b => new { b.EventId, b.Quantity, b.Status })
+                .GroupBy(b => new { b.EventId, b.Status })
+                .Select(g => new
+                {
+                    g.Key.EventId,
+                    g.Key.Status,
+                    Count = g.Count(),
+                    TotalQty = g.Sum(x => x.Quantity)
+                })
                 .ToListAsync(ct);
 
             var pendingBookings = 0;
             var confirmedBookings = 0;
             var rejectedBookings = 0;
             var cancelledBookings = 0;
+            var totalBookings = 0;
             var confirmedByEvent = new Dictionary<Guid, int>();
 
-            foreach (var b in bookings)
+            foreach (var g in bookingGroups)
             {
-                switch (b.Status)
+                totalBookings += g.Count;
+                switch (g.Status)
                 {
                     case BookingStatus.Pending:
-                        pendingBookings++;
+                        pendingBookings += g.Count;
                         break;
                     case BookingStatus.Confirmed:
-                        confirmedBookings++;
-                        confirmedByEvent[b.EventId] = confirmedByEvent.GetValueOrDefault(b.EventId) + b.Quantity;
+                        confirmedBookings += g.Count;
+                        confirmedByEvent[g.EventId] = confirmedByEvent.GetValueOrDefault(g.EventId) + g.TotalQty;
                         break;
                     case BookingStatus.Rejected:
-                        rejectedBookings++;
+                        rejectedBookings += g.Count;
                         break;
                     case BookingStatus.Cancelled:
-                        cancelledBookings++;
+                        cancelledBookings += g.Count;
                         break;
                 }
             }
@@ -103,7 +112,7 @@ public static class AdminEndpoints
                 TotalEvents: eventStats.Count,
                 OpenEventsCount: eventStats.Count(s => s.IsOpen),
                 ClosedEventsCount: eventStats.Count(s => !s.IsOpen),
-                TotalBookings: bookings.Count,
+                TotalBookings: totalBookings,
                 PendingBookings: pendingBookings,
                 ConfirmedBookings: confirmedBookings,
                 RejectedBookings: rejectedBookings,
@@ -147,11 +156,11 @@ public static class AdminEndpoints
                 .OrderBy(e => e.EventDate)
                 .ToListAsync(ct);
 
-            return Results.Ok(events.Select(e => e.ToSummaryDto()).ToList());
+            return Results.Ok(events.Select(e => e.ToDetailDto()).ToList());
         })
         .WithName("GetAdminEvents")
-        .WithSummary("Lấy danh sách sự kiện kèm trạng thái mở/đóng bán cho trang quản trị")
-        .Produces<List<EventSummaryDto>>(StatusCodes.Status200OK);
+        .WithSummary("Lấy danh sách sự kiện đầy đủ kèm mô tả và trạng thái mở/đóng bán cho trang quản trị")
+        .Produces<List<EventDetailDto>>(StatusCodes.Status200OK);
 
         group.MapPost("/events", async (
             UpsertEventRequest req,
@@ -203,42 +212,62 @@ public static class AdminEndpoints
                 return Results.BadRequest(new { error = validation.ErrorMessage });
             }
 
-            var ev = await db.Events.FirstOrDefaultAsync(e => e.Id == id, ct);
-            if (ev is null)
+            const int maxAttempts = 3;
+            for (var attempt = 1; attempt <= maxAttempts; attempt++)
             {
-                return Results.NotFound(new { error = $"Không tìm thấy sự kiện với ID '{id}'." });
-            }
-
-            var allocatedTickets = Math.Max(0, ev.TotalTickets - ev.AvailableTickets);
-            if (req.TotalTickets < allocatedTickets)
-            {
-                return Results.BadRequest(new
+                var ev = await db.Events.FirstOrDefaultAsync(e => e.Id == id, ct);
+                if (ev is null)
                 {
-                    error = $"Tổng số vé ({req.TotalTickets}) không được nhỏ hơn số vé đã bán/đang giữ ({allocatedTickets})."
-                });
+                    return Results.NotFound(new { error = $"Không tìm thấy sự kiện với ID '{id}'." });
+                }
+
+                var allocatedTickets = Math.Max(0, ev.TotalTickets - ev.AvailableTickets);
+                if (req.TotalTickets < allocatedTickets)
+                {
+                    return Results.BadRequest(new
+                    {
+                        error = $"Tổng số vé ({req.TotalTickets}) không được nhỏ hơn số vé đã bán/đang giữ ({allocatedTickets})."
+                    });
+                }
+
+                ev.Title = req.Title.Trim();
+                ev.Venue = req.Venue.Trim();
+                ev.EventDate = req.EventDate;
+                ev.Category = req.Category.Trim();
+                ev.Description = (req.Description ?? string.Empty).Trim();
+                ev.TotalTickets = req.TotalTickets;
+                ev.AvailableTickets = req.TotalTickets - allocatedTickets;
+                ev.Price = req.Price;
+                ev.ImageUrl = validation.ResolvedImageUrl;
+                ev.IsOpen = req.IsOpen;
+
+                try
+                {
+                    await db.SaveChangesAsync(ct);
+                    await BroadcastEventStateAsync(hub, ev, ct);
+                    return Results.Ok(ev.ToDetailDto());
+                }
+                catch (DbUpdateConcurrencyException) when (attempt < maxAttempts)
+                {
+                    db.ChangeTracker.Clear();
+                }
+                catch (DbUpdateConcurrencyException)
+                {
+                    return Results.Conflict(new
+                    {
+                        error = "Sự kiện vừa thay đổi số vé đồng thời bởi giao dịch khác. Vui lòng thử lưu lại."
+                    });
+                }
             }
 
-            ev.Title = req.Title.Trim();
-            ev.Venue = req.Venue.Trim();
-            ev.EventDate = req.EventDate;
-            ev.Category = req.Category.Trim();
-            ev.Description = (req.Description ?? string.Empty).Trim();
-            ev.TotalTickets = req.TotalTickets;
-            ev.AvailableTickets = req.TotalTickets - allocatedTickets;
-            ev.Price = req.Price;
-            ev.ImageUrl = validation.ResolvedImageUrl;
-            ev.IsOpen = req.IsOpen;
-
-            await db.SaveChangesAsync(ct);
-
-            await BroadcastEventStateAsync(hub, ev, ct);
-            return Results.Ok(ev.ToDetailDto());
+            return Results.Conflict(new { error = "Không thể cập nhật sự kiện do xung đột đồng thời." });
         })
         .WithName("UpdateAdminEvent")
         .WithSummary("Cập nhật thông tin sự kiện và phát tín hiệu đồng bộ realtime")
         .Produces<EventDetailDto>(StatusCodes.Status200OK)
         .Produces(StatusCodes.Status400BadRequest)
-        .Produces(StatusCodes.Status404NotFound);
+        .Produces(StatusCodes.Status404NotFound)
+        .Produces(StatusCodes.Status409Conflict);
 
         group.MapPatch("/events/{id:guid}/toggle-open", async (
             Guid id,
@@ -246,14 +275,35 @@ public static class AdminEndpoints
             IHubContext<TicketHub> hub,
             CancellationToken ct) =>
         {
-            var ev = await db.Events.FirstOrDefaultAsync(e => e.Id == id, ct);
-            if (ev is null)
+            Event? ev;
+            if (db.Database.IsRelational())
             {
-                return Results.NotFound(new { error = $"Không tìm thấy sự kiện với ID '{id}'." });
-            }
+                var updatedCount = await db.Events
+                    .Where(e => e.Id == id)
+                    .ExecuteUpdateAsync(s => s.SetProperty(e => e.IsOpen, e => !e.IsOpen), ct);
 
-            ev.IsOpen = !ev.IsOpen;
-            await db.SaveChangesAsync(ct);
+                if (updatedCount == 0)
+                {
+                    return Results.NotFound(new { error = $"Không tìm thấy sự kiện với ID '{id}'." });
+                }
+
+                ev = await db.Events.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id, ct);
+                if (ev is null)
+                {
+                    return Results.NotFound(new { error = $"Không tìm thấy sự kiện với ID '{id}'." });
+                }
+            }
+            else
+            {
+                ev = await db.Events.FirstOrDefaultAsync(e => e.Id == id, ct);
+                if (ev is null)
+                {
+                    return Results.NotFound(new { error = $"Không tìm thấy sự kiện với ID '{id}'." });
+                }
+
+                ev.IsOpen = !ev.IsOpen;
+                await db.SaveChangesAsync(ct);
+            }
 
             await hub.Clients.All.SendAsync("EventSaleStatusUpdated", ev.Id, ev.IsOpen, ct);
             return Results.Ok(ev.ToDetailDto());
@@ -387,9 +437,9 @@ public static class AdminEndpoints
             return (false, "Tên sự kiện không được để trống và tối đa 200 ký tự.", string.Empty);
         }
 
-        if (string.IsNullOrWhiteSpace(req.Venue) || req.Venue.Trim().Length > 300)
+        if (string.IsNullOrWhiteSpace(req.Venue) || req.Venue.Trim().Length > 200)
         {
-            return (false, "Địa điểm tổ chức không được để trống và tối đa 300 ký tự.", string.Empty);
+            return (false, "Địa điểm tổ chức không được để trống và tối đa 200 ký tự.", string.Empty);
         }
 
         if (string.IsNullOrWhiteSpace(req.Category) || req.Category.Trim().Length > 100)
@@ -397,9 +447,14 @@ public static class AdminEndpoints
             return (false, "Thể loại sự kiện không được để trống và tối đa 100 ký tự.", string.Empty);
         }
 
-        if (req.EventDate == default)
+        if ((req.Description ?? string.Empty).Trim().Length > 1000)
         {
-            return (false, "Thời gian diễn ra sự kiện không hợp lệ.", string.Empty);
+            return (false, "Mô tả sự kiện tối đa 1.000 ký tự.", string.Empty);
+        }
+
+        if (req.EventDate == default || req.EventDate.Year is < 1900 or > 2100)
+        {
+            return (false, "Thời gian diễn ra sự kiện phải trong giai đoạn 1900–2100.", string.Empty);
         }
 
         if (req.TotalTickets is < 1 or > 1_000_000)
@@ -407,9 +462,9 @@ public static class AdminEndpoints
             return (false, "Tổng số vé phải nằm trong khoảng từ 1 đến 1.000.000.", string.Empty);
         }
 
-        if (req.Price < 0)
+        if (req.Price is < 0 or > 1_000_000_000m)
         {
-            return (false, "Giá vé không được âm.", string.Empty);
+            return (false, "Giá vé phải nằm trong khoảng từ 0 đến 1.000.000.000 VNĐ.", string.Empty);
         }
 
         if (!string.IsNullOrWhiteSpace(req.ImageUrl))
@@ -418,6 +473,11 @@ public static class AdminEndpoints
             if (normalized is null)
             {
                 return (false, "Đường dẫn ảnh phải bắt đầu bằng '/', 'https://', hoặc 'http://'.", string.Empty);
+            }
+
+            if (normalized.Length > 500)
+            {
+                return (false, "Đường dẫn ảnh tối đa 500 ký tự.", string.Empty);
             }
 
             return (true, null, normalized);

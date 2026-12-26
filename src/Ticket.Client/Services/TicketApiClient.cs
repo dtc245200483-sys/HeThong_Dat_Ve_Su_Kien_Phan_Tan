@@ -183,7 +183,7 @@ public class TicketApiClient(
         var query = new List<string>
         {
             $"page={Math.Max(1, page)}",
-            $"pageSize={Math.Clamp(pageSize, 1, 24)}"
+            $"pageSize={Math.Clamp(pageSize, 1, 50)}"
         };
         if (!string.IsNullOrWhiteSpace(search))
             query.Add($"search={Uri.EscapeDataString(search.Trim())}");
@@ -212,7 +212,7 @@ public class TicketApiClient(
     public Task<ApiResult<AdminDashboardDto>> GetAdminDashboardAsync(CancellationToken ct = default) =>
         SendGetAsync<AdminDashboardDto>("admin/dashboard", ct);
 
-    public Task<ApiResult<List<EventSummaryDto>>> GetAdminEventsAsync(
+    public Task<ApiResult<List<EventDetailDto>>> GetAdminEventsAsync(
         string? search = null,
         string? category = null,
         bool? isOpen = null,
@@ -227,7 +227,7 @@ public class TicketApiClient(
             query.Add($"isOpen={isOpen.Value.ToString().ToLowerInvariant()}");
 
         var path = query.Count == 0 ? "admin/events" : $"admin/events?{string.Join('&', query)}";
-        return SendGetAsync<List<EventSummaryDto>>(path, ct);
+        return SendGetAsync<List<EventDetailDto>>(path, ct);
     }
 
     public async Task<ApiResult<EventDetailDto>> CreateAdminEventAsync(
