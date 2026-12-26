@@ -20,6 +20,15 @@ public class Booking
     [MaxLength(64)]
     public string CorrelationId { get; set; } = string.Empty;
 
+    public decimal TotalAmount { get; set; }
+
+    [MaxLength(16)]
+    public string? PaymentCode { get; set; }
+
+    public DateTimeOffset? PaymentExpiresAt { get; set; }
+
+    public DateTimeOffset? PaidAt { get; set; }
+
     public DateTimeOffset RequestedAt { get; set; } = DateTimeOffset.UtcNow;
 
     public DateTimeOffset? ProcessedAt { get; set; }
@@ -29,4 +38,8 @@ public class Booking
     public Event? Event { get; set; }
 
     public User? User { get; set; }
+
+    public ICollection<PaymentTransaction> PaymentTransactions { get; set; } = [];
+
+    public ICollection<TicketPass> TicketPasses { get; set; } = [];
 }

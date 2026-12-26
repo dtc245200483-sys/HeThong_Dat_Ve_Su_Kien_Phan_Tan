@@ -14,10 +14,17 @@ public class TicketingDbContext(DbContextOptions<TicketingDbContext> options)
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
     public DbSet<ProcessedMessage> ProcessedMessages => Set<ProcessedMessage>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
+    public DbSet<TicketPass> TicketPasses => Set<TicketPass>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+
+        var isSqlServer = Database.IsSqlServer();
+        var nonNullPaymentCodeFilter = isSqlServer ? "[PaymentCode] IS NOT NULL" : "PaymentCode IS NOT NULL";
+        var nonNullExternalTxFilter = isSqlServer ? "[ExternalTransactionId] IS NOT NULL" : "ExternalTransactionId IS NOT NULL";
+        var pendingStatusFilter = isSqlServer ? "[Status] = 'Pending'" : "Status = 'Pending'";
 
         modelBuilder.Entity<Event>(entity =>
         {
@@ -33,7 +40,7 @@ public class TicketingDbContext(DbContextOptions<TicketingDbContext> options)
             entity.HasIndex(e => e.Category);
             entity.HasIndex(e => e.IsOpen);
 
-            if (Database.IsSqlServer())
+            if (isSqlServer)
             {
                 entity.Property(e => e.RowVersion).IsRowVersion();
             }
@@ -59,12 +66,18 @@ public class TicketingDbContext(DbContextOptions<TicketingDbContext> options)
             entity.Property(b => b.Status)
                 .HasConversion<string>()
                 .HasMaxLength(20);
+            entity.Property(b => b.TotalAmount).HasPrecision(18, 2);
+            entity.Property(b => b.PaymentCode).HasMaxLength(16);
             entity.HasIndex(b => b.UserId);
             entity.HasIndex(b => b.Status);
             entity.HasIndex(b => b.CorrelationId);
+            entity.HasIndex(b => new { b.Status, b.PaymentExpiresAt });
+            entity.HasIndex(b => b.PaymentCode)
+                .IsUnique()
+                .HasFilter(nonNullPaymentCodeFilter);
             entity.HasIndex(b => new { b.UserId, b.EventId })
                 .IsUnique()
-                .HasFilter("[Status] = 'Pending'");
+                .HasFilter(pendingStatusFilter);
 
             entity.HasOne(b => b.Event)
                 .WithMany(e => e.Bookings)
@@ -74,6 +87,45 @@ public class TicketingDbContext(DbContextOptions<TicketingDbContext> options)
             entity.HasOne(b => b.User)
                 .WithMany(u => u.Bookings)
                 .HasForeignKey(b => b.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<PaymentTransaction>(entity =>
+        {
+            entity.ToTable("PaymentTransactions");
+            entity.HasKey(t => t.Id);
+            entity.Property(t => t.ExpectedAmount).HasPrecision(18, 2);
+            entity.Property(t => t.PaidAmount).HasPrecision(18, 2);
+            entity.HasIndex(t => t.BookingId);
+            entity.HasIndex(t => t.PaymentCode);
+            entity.HasIndex(t => t.ReceivedAt);
+            entity.HasIndex(t => t.ExternalTransactionId)
+                .IsUnique()
+                .HasFilter(nonNullExternalTxFilter);
+
+            entity.HasOne(t => t.Booking)
+                .WithMany(b => b.PaymentTransactions)
+                .HasForeignKey(t => t.BookingId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<TicketPass>(entity =>
+        {
+            entity.ToTable("TicketPasses");
+            entity.HasKey(p => p.Id);
+            entity.Property(p => p.TicketCode).IsRequired().HasMaxLength(32);
+            entity.HasIndex(p => p.TicketCode).IsUnique();
+            entity.HasIndex(p => p.BookingId);
+            entity.HasIndex(p => p.EventId);
+
+            entity.HasOne(p => p.Booking)
+                .WithMany(b => b.TicketPasses)
+                .HasForeignKey(p => p.BookingId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(p => p.Event)
+                .WithMany()
+                .HasForeignKey(p => p.EventId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 

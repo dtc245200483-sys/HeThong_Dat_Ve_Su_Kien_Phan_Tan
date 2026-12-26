@@ -26,7 +26,10 @@ public static class SystemEndpoints
             var totalAudit = 0;
             var totalBookings = 0;
             var pendingBookings = 0;
+            var awaitingPaymentBookings = 0;
             var confirmedBookings = 0;
+            var expiredBookings = 0;
+            var refundRequiredBookings = 0;
             var rejectedBookings = 0;
             var cancelledBookings = 0;
 
@@ -40,7 +43,10 @@ public static class SystemEndpoints
                     totalAudit = await db.AuditLogs.CountAsync(ct);
                     totalBookings = await db.Bookings.CountAsync(ct);
                     pendingBookings = await db.Bookings.CountAsync(b => b.Status == BookingStatus.Pending, ct);
+                    awaitingPaymentBookings = await db.Bookings.CountAsync(b => b.Status == BookingStatus.AwaitingPayment, ct);
                     confirmedBookings = await db.Bookings.CountAsync(b => b.Status == BookingStatus.Confirmed, ct);
+                    expiredBookings = await db.Bookings.CountAsync(b => b.Status == BookingStatus.Expired, ct);
+                    refundRequiredBookings = await db.Bookings.CountAsync(b => b.Status == BookingStatus.RefundRequired, ct);
                     rejectedBookings = await db.Bookings.CountAsync(b => b.Status == BookingStatus.Rejected, ct);
                     cancelledBookings = await db.Bookings.CountAsync(b => b.Status == BookingStatus.Cancelled, ct);
                 }
@@ -70,7 +76,10 @@ public static class SystemEndpoints
                 CancelledBookings: cancelledBookings,
                 BookingDlqCount: bookingDlqCount,
                 AuditDlqCount: auditDlqCount,
-                CheckedAt: DateTimeOffset.UtcNow));
+                CheckedAt: DateTimeOffset.UtcNow,
+                AwaitingPaymentBookings: awaitingPaymentBookings,
+                ExpiredBookings: expiredBookings,
+                RefundRequiredBookings: refundRequiredBookings));
         })
         .WithName("GetSystemOverview")
         .WithSummary("Tổng quan trạng thái phân tán: DB, RabbitMQ, Outbox, Audit Logs và DLQ")

@@ -186,6 +186,69 @@ public class TicketApiClient(
         }
     }
 
+    public async Task<ApiResult<PaymentProcessResponse>> MockPayBookingAsync(
+        Guid id,
+        MockPaymentRequest? request = null,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await httpClient.PostAsJsonAsync(
+                $"bookings/{id}/mock-pay",
+                request ?? new MockPaymentRequest(),
+                ct);
+            return await ReadResponseAsync<PaymentProcessResponse>(response, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for mock-pay booking {BookingId}.", ApiBaseUrl, id);
+            return ApiResult<PaymentProcessResponse>.Fail(
+                $"Không kết nối được tới Ticket API ({ApiBaseUrl}). Hãy đảm bảo Ticket.Api đang chạy.");
+        }
+    }
+
+    public Task<ApiResult<List<BookingDetailDto>>> GetAdminPaymentIssuesAsync(CancellationToken ct = default) =>
+        SendGetAsync<List<BookingDetailDto>>("admin/payments/issues", ct);
+
+    public async Task<ApiResult<BookingDetailDto>> ResolveAdminRefundAsync(
+        Guid bookingId,
+        string? note = null,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await httpClient.PostAsJsonAsync(
+                $"admin/bookings/{bookingId}/resolve-refund",
+                new ResolveRefundRequest(note),
+                ct);
+            return await ReadResponseAsync<BookingDetailDto>(response, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for resolve-refund {BookingId}.", ApiBaseUrl, bookingId);
+            return ApiResult<BookingDetailDto>.Fail($"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
+        }
+    }
+
+    public async Task<ApiResult<CheckInTicketResponse>> CheckInAdminTicketAsync(
+        string ticketCode,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await httpClient.PostAsJsonAsync(
+                "admin/tickets/check-in",
+                new CheckInTicketRequest(ticketCode),
+                ct);
+            return await ReadResponseAsync<CheckInTicketResponse>(response, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for ticket check-in.", ApiBaseUrl);
+            return ApiResult<CheckInTicketResponse>.Fail($"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
+        }
+    }
+
     public Task<ApiResult<SystemOverviewDto>> GetSystemOverviewAsync(CancellationToken ct = default) =>
         SendGetAsync<SystemOverviewDto>("system/overview", ct);
 

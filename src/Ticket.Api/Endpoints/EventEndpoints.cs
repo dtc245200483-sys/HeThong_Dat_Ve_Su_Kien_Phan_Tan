@@ -130,7 +130,7 @@ public static class EventEndpoints
             var usedMap = await db.Bookings
                 .AsNoTracking()
                 .Where(b => b.UserId == currentUserId.Value &&
-                            (b.Status == BookingStatus.Pending || b.Status == BookingStatus.Confirmed))
+                            BookingStatusRules.QuotaBlocking.Contains(b.Status))
                 .GroupBy(b => b.EventId)
                 .Select(g => new { EventId = g.Key, Used = g.Sum(x => x.Quantity) })
                 .ToDictionaryAsync(x => x.EventId, x => x.Used, ct);
@@ -169,7 +169,7 @@ public static class EventEndpoints
                 .AsNoTracking()
                 .Where(b => b.UserId == currentUserId.Value &&
                             b.EventId == id &&
-                            (b.Status == BookingStatus.Pending || b.Status == BookingStatus.Confirmed))
+                            BookingStatusRules.QuotaBlocking.Contains(b.Status))
                 .SumAsync(b => (int?)b.Quantity, ct) ?? 0;
 
             var remainingAllowance = Math.Max(0, ev.MaxTicketsPerUser - usedTickets);

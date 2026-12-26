@@ -50,13 +50,17 @@ public class MyBookingsModel(TicketApiClient apiClient) : PageModel
             return RedirectToPage("/Account/Login");
         }
 
-        if (!result.IsSuccess)
+        if (!result.IsSuccess || result.Data is null)
         {
             TempData["ErrorMessage"] = result.ErrorMessage ?? "Không thể hủy vé.";
         }
+        else if (result.Data.Status == "RefundRequired")
+        {
+            TempData["SuccessMessage"] = "Đã hủy đơn, trả vé về sự kiện và chuyển sang 'Cần hoàn tiền (RefundRequired)' để Admin đối soát.";
+        }
         else
         {
-            TempData["SuccessMessage"] = "Đã hủy vé và hoàn lại số lượng vé về sự kiện.";
+            TempData["SuccessMessage"] = "Đã hủy đơn và hoàn trả số lượng vé về sự kiện.";
         }
 
         return RedirectToPage(new { status });

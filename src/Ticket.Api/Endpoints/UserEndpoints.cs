@@ -57,6 +57,7 @@ public static class UserEndpoints
                 .AsNoTracking()
                 .Include(b => b.Event)
                 .Include(b => b.User)
+                .Include(b => b.TicketPasses)
                 .Where(b => b.UserId == userId);
 
             if (!string.IsNullOrWhiteSpace(status))
@@ -65,7 +66,7 @@ public static class UserEndpoints
                 {
                     return Results.BadRequest(new
                     {
-                        error = $"Trạng thái '{status}' không hợp lệ. Các giá trị hợp lệ: Pending, Confirmed, Rejected, Cancelled."
+                        error = $"Trạng thái '{status}' không hợp lệ. Các giá trị hợp lệ: Pending, AwaitingPayment, Confirmed, Expired, RefundRequired, Rejected, Cancelled."
                     });
                 }
 
@@ -76,7 +77,7 @@ public static class UserEndpoints
                 .OrderByDescending(b => b.RequestedAt)
                 .ToListAsync(ct);
 
-            return Results.Ok(bookings.Select(b => b.ToDetailDto()).ToList());
+            return Results.Ok(bookings.Select(b => b.ToDetailDto(includeQrDetails: false)).ToList());
         })
         .WithName("GetUserBookings")
         .WithSummary("Tra cứu danh sách vé đặt của một người dùng")

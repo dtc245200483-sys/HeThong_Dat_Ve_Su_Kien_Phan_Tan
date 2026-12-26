@@ -113,7 +113,11 @@ else if (Model.Event is not null)
                     <div class="d-flex justify-content-between align-items-center mb-3 pb-3 border-bottom">
                         <div>
                             <h2 class="h5 fw-bold mb-0">Đặt vé tham dự</h2>
-                            <div class="small text-muted">Xác nhận vé tự động sau khi đặt</div>
+                            <div class="small text-muted">
+                                @(ev.Price > 0
+                                    ? "Giữ vé 5 phút để thanh toán VietQR"
+                                    : "Sự kiện miễn phí · Xác nhận tự động")
+                            </div>
                         </div>
                         <span class="et-price @(ev.Price <= 0 ? "is-free" : "")">@UiFormatters.FormatPrice(ev.Price)</span>
                     </div>
@@ -194,8 +198,8 @@ else if (Model.Event is not null)
                         <form method="post" asp-page-handler="Book"
                               class="@(!isClosed && !isSoldOut && !isLockedBuy && !isQuotaExhausted ? "" : "d-none")"
                               data-details-book-form
-                              data-confirm-message="Xác nhận đặt vé cho sự kiện này?"
-                              data-confirm-ok="Xác nhận đặt vé"
+                              data-confirm-message="@(ev.Price > 0 ? "Xác nhận giữ vé cho sự kiện này? Hệ thống sẽ giữ vé tối đa 5 phút để bạn thanh toán qua VietQR." : "Xác nhận đặt vé miễn phí cho sự kiện này?")"
+                              data-confirm-ok="@(ev.Price > 0 ? "Đặt & Giữ vé" : "Xác nhận đặt vé")"
                               data-confirm-variant="primary">
                             <div class="mb-3">
                                 <label class="form-label d-block" for="qtyInput" data-details-qty-label>
@@ -224,7 +228,9 @@ else if (Model.Event is not null)
                             </div>
 
                             <p class="small text-muted mt-3 mb-0">
-                                Đơn đặt vé được tiếp nhận và xác nhận tự động trong vài giây.
+                                @(ev.Price > 0
+                                    ? "Sau khi giữ vé qua hàng đợi, hệ thống sẽ cấp mã VietQR giữ chỗ trong 5 phút."
+                                    : "Sự kiện miễn phí được xác nhận và cấp mã vé QR ngay sau khi xử lý.")
                             </p>
                         </form>
                     }

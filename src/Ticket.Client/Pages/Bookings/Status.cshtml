@@ -1,8 +1,9 @@
 @page "{id:guid?}"
+@using System.Globalization
 @using Ticket.Client.Services
 @model Ticket.Client.Pages.Bookings.StatusModel
 @{
-    ViewData["Title"] = "Tra cứu đơn đặt vé";
+    ViewData["Title"] = "Tra cứu & Thanh toán đơn";
     ViewData["ActiveNav"] = "Status";
 }
 
@@ -10,9 +11,9 @@
     <div class="container">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
             <div>
-                <h1 class="et-page-title mb-1">Tra cứu đơn đặt vé</h1>
+                <h1 class="et-page-title mb-1">Chi tiết đơn đặt vé &amp; Thanh toán QR</h1>
                 <p class="et-page-sub mb-0">
-                    Nhập mã đơn đặt vé (UUID) để xem tiến trình tiếp nhận và kết quả xác nhận từ Worker.
+                    Theo dõi trạng thái giữ vé, quét mã VietQR trong 5 phút và nhận vé điện tử QR.
                 </p>
             </div>
             <a class="btn btn-outline-primary px-3 py-2" asp-page="/Bookings/MyBookings">Xem vé của tôi &rarr;</a>
@@ -48,7 +49,7 @@
                 </svg>
             </div>
             <h2 class="h5 fw-bold mb-1">Nhập mã đơn để bắt đầu tra cứu</h2>
-            <p class="text-secondary mb-3">Bạn cũng có thể mở trực tiếp từ trang "Vé của tôi" để theo dõi từng đơn.</p>
+            <p class="text-secondary mb-3">Bạn cũng có thể mở trực tiếp từ trang "Vé của tôi" để theo dõi hoặc thanh toán từng đơn.</p>
             <a class="btn btn-primary" asp-page="/Bookings/MyBookings">Đi tới Vé của tôi</a>
         </div>
     }
@@ -56,19 +57,38 @@
     {
         var b = Model.Booking;
         var isPending = b.Status == "Pending";
+        var isAwaitingPayment = b.Status == "AwaitingPayment";
         var isConfirmed = b.Status == "Confirmed";
+        var isExpired = b.Status == "Expired";
+        var isRefundRequired = b.Status == "RefundRequired";
         var isRejected = b.Status == "Rejected";
         var isCancelled = b.Status == "Cancelled";
 
-        var step2Class = isPending ? "is-active" : "is-done";
-        var step3Class = isConfirmed ? "is-done" : (isRejected || isCancelled) ? "is-failed" : "";
-        var step3Title = isConfirmed
-            ? "Đã giữ vé thành công"
-            : isRejected
-                ? "Đơn bị từ chối"
-                : isCancelled
-                    ? "Đơn đã hủy"
-                    : "Chờ kết quả cuối";
+        var step2Class = isPending ? "is-active" : (isRejected ? "is-failed" : "is-done");
+        var step3Class = isConfirmed
+            ? "is-done"
+            : isAwaitingPayment
+                ? "is-active"
+                : (isRejected || isCancelled || isExpired || isRefundRequired) ? "is-failed" : "";
+
+        var step3Title = isAwaitingPayment
+            ? "Chờ thanh toán VietQR"
+            : isConfirmed
+                ? "Đã xác nhận & Cấp vé QR"
+                : isExpired
+                    ? "Hết hạn giữ vé (đã trả vé)"
+                    : isRefundRequired
+                        ? "Cần đối soát / hoàn tiền"
+                        : isRejected
+                            ? "Đơn bị từ chối"
+                            : isCancelled
+                                ? "Đơn đã hủy"
+                                : "Thanh toán / Cấp vé";
+
+        var isPaidCancel = isConfirmed && b.PaidAt.HasValue && b.TotalAmount > 0m;
+        var remainingSeconds = b.PaymentExpiresAt.HasValue
+            ? Math.Max(0, (int)Math.Floor((b.PaymentExpiresAt.Value - DateTimeOffset.UtcNow).TotalSeconds))
+            : 0;
 
         <div class="et-surface overflow-hidden" id="bookingStatusCard" data-booking-id="@b.Id" data-status="@b.Status">
             <div class="p-4 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2 bg-white">
@@ -77,6 +97,10 @@
                     <div class="d-flex align-items-center gap-2 flex-wrap">
                         <span class="fw-bold mono-id text-dark">@b.Id</span>
                         <button type="button" class="et-copy-btn" data-copy-text="@b.Id">Chép mã</button>
+                        @if (!string.IsNullOrWhiteSpace(b.PaymentCode))
+                        {
+                            <span class="badge bg-light text-dark border mono-id">Mã CK: @b.PaymentCode</span>
+                        }
                     </div>
                 </div>
                 <span id="statusBadge" class="@UiFormatters.GetStatusBadgeClass(b.Status)">
@@ -96,8 +120,10 @@
                     <div class="et-step @step2Class">
                         <span class="et-step-num">2</span>
                         <div>
-                            <div class="fw-semibold small">Xử lý qua hàng đợi</div>
-                            <div class="text-muted" style="font-size: 0.78rem;">@(isPending ? "Worker đang kiểm tra vé..." : "Worker đã xử lý xong")</div>
+                            <div class="fw-semibold small">Giữ vé qua hàng đợi</div>
+                            <div class="text-muted" style="font-size: 0.78rem;">
+                                @(isPending ? "Worker đang kiểm tra vé..." : (isRejected ? "Không giữ được vé" : "Đã giữ vé nguyên tử"))
+                            </div>
                         </div>
                     </div>
                     <div class="et-step @step3Class">
@@ -105,7 +131,11 @@
                         <div>
                             <div class="fw-semibold small">@step3Title</div>
                             <div class="text-muted" style="font-size: 0.78rem;">
-                                @(b.ProcessedAt.HasValue ? $"{b.ProcessedAt.Value.ToLocalTime():HH:mm:ss dd/MM}" : "Đang cập nhật...")
+                                @(b.PaidAt.HasValue
+                                    ? $"Hoàn tất lúc {b.PaidAt.Value.ToLocalTime():HH:mm:ss dd/MM}"
+                                    : b.ProcessedAt.HasValue
+                                        ? $"{b.ProcessedAt.Value.ToLocalTime():HH:mm:ss dd/MM}"
+                                        : "Đang cập nhật...")
                             </div>
                         </div>
                     </div>
@@ -116,15 +146,164 @@
                     <div id="pendingAlert" class="et-alert et-alert-info d-flex align-items-center gap-3 mb-4">
                         <div class="spinner-border spinner-border-sm text-primary" role="status"></div>
                         <div>
-                            Đơn đang nằm trong hàng đợi <strong>RabbitMQ</strong> để <strong>Booking Worker</strong> trừ vé nguyên tử. Trang sẽ tự làm mới ngay khi có kết quả.
+                            Đơn đang đi qua hàng đợi <strong>RabbitMQ</strong> để <strong>Booking Worker</strong> kiểm tra và giữ vé. Trang sẽ tự chuyển ngay khi có kết quả.
                         </div>
                     </div>
                 }
 
-                @if (!string.IsNullOrWhiteSpace(b.RejectionReason))
+                @if (isAwaitingPayment && b.BankInfo is not null)
                 {
-                    <div class="et-alert et-alert-danger mb-4">
-                        <strong>Lý do từ chối:</strong> @b.RejectionReason
+                    <section class="et-payment-card mb-4" id="qrPaymentSection">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 pb-3 border-bottom border-primary-subtle">
+                            <div>
+                                <h2 class="h5 fw-bold text-primary mb-1">Thanh toán chuyển khoản VietQR</h2>
+                                <div class="small text-secondary">
+                                    Vé của bạn đang được giữ an toàn. Vui lòng hoàn tất chuyển khoản trước khi hết giờ.
+                                </div>
+                            </div>
+                            <div class="et-countdown-pill" id="paymentCountdownPill"
+                                 data-remaining-seconds="@remainingSeconds.ToString(CultureInfo.InvariantCulture)">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                                    <circle cx="12" cy="12" r="9" />
+                                    <polyline points="12 7 12 12 15 14" />
+                                </svg>
+                                <span>Thời gian giữ vé: <strong id="paymentCountdownText">--:--</strong></span>
+                            </div>
+                        </div>
+
+                        <div class="row g-4 align-items-center">
+                            <div class="col-md-5 text-center">
+                                @if (!string.IsNullOrWhiteSpace(b.VietQrSvgDataUri))
+                                {
+                                    <div class="et-qr-frame mb-2">
+                                        <img src="@b.VietQrSvgDataUri" alt="Mã thanh toán VietQR cho đơn @b.PaymentCode" id="vietQrImage" />
+                                    </div>
+                                }
+                                <div class="small fw-semibold text-dark">Quét QR bằng App Ngân hàng</div>
+                                <div class="text-muted" style="font-size: 0.78rem;">Tự động điền sẵn số tiền &amp; nội dung CK</div>
+                            </div>
+
+                            <div class="col-md-7">
+                                <div class="bg-white border rounded-3 p-3 mb-3">
+                                    <div class="row g-2 small">
+                                        <div class="col-5 text-muted">Ngân hàng</div>
+                                        <div class="col-7 fw-semibold text-dark">@b.BankInfo.BankShortName</div>
+
+                                        <div class="col-5 text-muted">Chủ tài khoản</div>
+                                        <div class="col-7 fw-semibold text-dark">@b.BankInfo.AccountName</div>
+
+                                        <div class="col-5 text-muted">Số tài khoản</div>
+                                        <div class="col-7 d-flex align-items-center gap-2 flex-wrap">
+                                            <span class="fw-bold mono-id text-dark">@b.BankInfo.AccountNumber</span>
+                                            <button type="button" class="et-copy-btn" data-copy-text="@b.BankInfo.AccountNumber">Chép</button>
+                                        </div>
+
+                                        <div class="col-5 text-muted">Số tiền chính xác</div>
+                                        <div class="col-7 fw-bold text-primary fs-6">@UiFormatters.FormatPrice(b.BankInfo.Amount)</div>
+
+                                        <div class="col-5 text-muted align-self-center">Nội dung CK (bắt buộc)</div>
+                                        <div class="col-7 d-flex align-items-center gap-2 flex-wrap">
+                                            <span class="badge bg-primary fs-6 mono-id px-2 py-1" id="paymentTransferCode">@b.BankInfo.TransferContent</span>
+                                            <button type="button" class="et-copy-btn" data-copy-text="@b.BankInfo.TransferContent">Chép mã CK</button>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="small text-secondary mb-3" id="paymentExpiryNote">
+                                    Hạn thanh toán: <strong>@($"{b.PaymentExpiresAt?.ToLocalTime():HH:mm:ss dd/MM/yyyy}")</strong>.
+                                    Nếu chuyển sai số tiền hoặc chuyển sau khi hết giờ, hệ thống tự đánh dấu <strong>Cần hoàn tiền</strong> để Admin xử lý.
+                                </div>
+
+                                <div class="d-flex flex-wrap gap-2 align-items-center">
+                                    @if (b.CanMockPay)
+                                    {
+                                        <form method="post" asp-page-handler="MockPay" asp-route-id="@b.Id" class="d-inline">
+                                            <button type="submit" class="btn btn-success fw-semibold px-3 py-2" id="mockPaySuccessBtn">
+                                                &#10003; Giả lập thanh toán thành công
+                                            </button>
+                                        </form>
+                                    }
+
+                                    <form method="post" asp-page-handler="Cancel" asp-route-id="@b.Id"
+                                          data-confirm-message="Bạn chưa thanh toán nên việc hủy đơn sẽ trả ngay @b.Quantity vé về cho sự kiện '@b.EventTitle'. Xác nhận hủy giữ vé?"
+                                          data-confirm-ok="Hủy giữ vé"
+                                          data-confirm-variant="danger">
+                                        <button type="submit" class="btn btn-outline-danger py-2" id="cancelHoldBtn">
+                                            Hủy giữ vé
+                                        </button>
+                                    </form>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+                }
+
+                @if (isConfirmed && b.Tickets is { Count: > 0 })
+                {
+                    <section class="mb-4" id="eTicketsSection">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                            <div>
+                                <h2 class="h5 fw-bold text-success mb-0">Vé điện tử QR của bạn (@b.Tickets.Count vé)</h2>
+                                <div class="small text-secondary">Đưa mã QR dưới đây cho nhân viên soát vé tại cổng (mỗi vé chỉ quét hợp lệ đúng 1 lần).</div>
+                            </div>
+                            <span class="et-status-pill et-status-confirmed">Thanh toán &amp; Cấp vé hoàn tất</span>
+                        </div>
+
+                        <div class="et-eticket-grid">
+                            @foreach (var pass in b.Tickets)
+                            {
+                                var isUsed = pass.CheckedInAt.HasValue || pass.IsVoided;
+                                <div class="et-eticket-card @(isUsed ? "is-used" : "")" data-ticket-code="@pass.TicketCode">
+                                    <div class="d-flex justify-content-between align-items-center w-100 mb-2">
+                                        <span class="badge bg-dark">Vé #@pass.TicketIndex / @b.Quantity</span>
+                                        @if (pass.IsVoided)
+                                        {
+                                            <span class="et-status-pill et-status-cancelled">Đã hủy hiệu lực</span>
+                                        }
+                                        else if (pass.CheckedInAt.HasValue)
+                                        {
+                                            <span class="et-status-pill et-status-cancelled">Đã soát @($"{pass.CheckedInAt.Value.ToLocalTime():HH:mm}")</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="et-status-pill et-status-confirmed">Chưa soát</span>
+                                        }
+                                    </div>
+
+                                    @if (!string.IsNullOrWhiteSpace(pass.QrSvgDataUri))
+                                    {
+                                        <img src="@pass.QrSvgDataUri" alt="QR vé @pass.TicketCode" class="et-eticket-qr mb-2" />
+                                    }
+
+                                    <div class="d-flex align-items-center justify-content-center gap-2 mt-1">
+                                        <span class="fw-bold mono-id text-dark">@pass.TicketCode</span>
+                                        <button type="button" class="et-copy-btn" data-copy-text="@pass.TicketCode">Chép</button>
+                                    </div>
+                                    <div class="text-muted mt-1" style="font-size: 0.74rem;">
+                                        Cấp lúc @($"{pass.IssuedAt.ToLocalTime():dd/MM HH:mm:ss}")
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    </section>
+                }
+
+                @if (isExpired)
+                {
+                    <div class="et-alert et-alert-warning mb-4" id="expiredAlert">
+                        <strong>Hết hạn giữ vé:</strong> @(b.RejectionReason ?? "Đã quá thời gian giữ vé 5 phút.") Vé đã được tự động trả về sự kiện để người khác có thể đặt.
+                    </div>
+                }
+                else if (isRefundRequired)
+                {
+                    <div class="et-alert et-alert-danger mb-4" id="refundAlert">
+                        <strong>Cần hoàn tiền / đối soát:</strong> @(b.RejectionReason ?? "Đơn có giao dịch phát sinh cần Quản trị viên đối soát hoàn tiền.")
+                    </div>
+                }
+                else if (!string.IsNullOrWhiteSpace(b.RejectionReason))
+                {
+                    <div class="et-alert @(isRejected ? "et-alert-danger" : "et-alert-warning") mb-4">
+                        <strong>Thông báo trạng thái:</strong> @b.RejectionReason
                     </div>
                 }
 
@@ -143,36 +322,88 @@
                             <div class="small text-muted mt-1">@b.UserEmail</div>
                         </div>
                     </div>
-                    <div class="col-sm-4">
+                    <div class="col-sm-3">
                         <div class="et-info-tile">
-                            <div class="et-info-label">Số lượng vé</div>
-                            <div class="et-info-value">@b.Quantity vé</div>
+                            <div class="et-info-label">Số lượng &amp; Tổng tiền</div>
+                            <div class="et-info-value">@b.Quantity vé · @UiFormatters.FormatPrice(b.TotalAmount)</div>
                         </div>
                     </div>
-                    <div class="col-sm-4">
+                    <div class="col-sm-3">
                         <div class="et-info-tile">
                             <div class="et-info-label">Thời gian gửi</div>
                             <div class="et-info-value">@($"{b.RequestedAt.ToLocalTime():dd/MM/yyyy HH:mm:ss}")</div>
                         </div>
                     </div>
-                    <div class="col-sm-4">
+                    <div class="col-sm-3">
                         <div class="et-info-tile">
-                            <div class="et-info-label">Thời gian xử lý</div>
+                            <div class="et-info-label">Thời gian giữ vé</div>
                             <div class="et-info-value" id="processedAtText">
                                 @(b.ProcessedAt.HasValue ? $"{b.ProcessedAt.Value.ToLocalTime():dd/MM/yyyy HH:mm:ss}" : "Chưa xử lý")
                             </div>
                         </div>
                     </div>
-                    @if (b.CancelledAt.HasValue)
-                    {
-                        <div class="col-12">
-                            <div class="et-info-tile">
-                                <div class="et-info-label">Thời gian hủy vé</div>
-                                <div class="et-info-value">@($"{b.CancelledAt.Value.ToLocalTime():dd/MM/yyyy HH:mm:ss}")</div>
+                    <div class="col-sm-3">
+                        <div class="et-info-tile">
+                            <div class="et-info-label">Thanh toán / Hủy</div>
+                            <div class="et-info-value">
+                                @if (b.PaidAt.HasValue)
+                                {
+                                    @($"{b.PaidAt.Value.ToLocalTime():dd/MM HH:mm:ss}")
+                                }
+                                else if (b.CancelledAt.HasValue)
+                                {
+                                    @($"Hủy {b.CancelledAt.Value.ToLocalTime():dd/MM HH:mm:ss}")
+                                }
+                                else if (b.PaymentExpiresAt.HasValue)
+                                {
+                                    @($"Hạn {b.PaymentExpiresAt.Value.ToLocalTime():HH:mm:ss}")
+                                }
+                                else
+                                {
+                                    <span>—</span>
+                                }
                             </div>
                         </div>
-                    }
+                    </div>
                 </div>
+
+                @if (b.Transactions is { Count: > 0 })
+                {
+                    <div class="mb-4 pt-3 border-top">
+                        <h3 class="h6 fw-bold mb-2">Lịch sử giao dịch thanh toán</h3>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-hover align-middle mb-0 small">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Thời gian</th>
+                                        <th>Nguồn</th>
+                                        <th>Mã GD</th>
+                                        <th>Số tiền nhận</th>
+                                        <th>Kết quả</th>
+                                        <th>Ghi chú</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var tx in b.Transactions)
+                                    {
+                                        <tr>
+                                            <td class="text-nowrap">@($"{tx.ReceivedAt.ToLocalTime():dd/MM HH:mm:ss}")</td>
+                                            <td>@tx.Provider</td>
+                                            <td class="mono-id">@(tx.ExternalTransactionId ?? "—")</td>
+                                            <td class="fw-semibold">@UiFormatters.FormatPrice(tx.PaidAmount)</td>
+                                            <td>
+                                                <span class="et-status-pill @(tx.Outcome == "Matched" ? "et-status-confirmed" : "et-status-refund")">
+                                                    @UiFormatters.GetPaymentOutcomeLabel(tx.Outcome)
+                                                </span>
+                                            </td>
+                                            <td>@(tx.ResolvedNote ?? tx.Note ?? "—")</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                }
 
                 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-3 border-top">
                     <span class="small text-muted">Mã truy vết (Correlation ID):</span>
@@ -187,16 +418,22 @@
                 <div class="d-flex flex-wrap gap-2">
                     <a class="btn btn-outline-secondary" asp-page="/Index">&larr; Về trang sự kiện</a>
                     <a class="btn btn-outline-primary" asp-page="/Bookings/MyBookings">Xem danh sách vé</a>
+                    @if (isExpired || isRejected || isCancelled)
+                    {
+                        <a class="btn btn-primary" asp-page="/Events/Details" asp-route-id="@b.EventId">Đặt lại sự kiện này</a>
+                    }
                 </div>
 
                 @if (isConfirmed)
                 {
                     <form method="post" asp-page-handler="Cancel" asp-route-id="@b.Id"
-                          data-confirm-message="Xác nhận hủy vé này và hoàn lại @b.Quantity vé về cho sự kiện '@b.EventTitle'?"
-                          data-confirm-ok="Xác nhận hủy vé"
+                          data-confirm-message="@(isPaidCancel
+                              ? $"Đơn này đã thanh toán {UiFormatters.FormatPrice(b.TotalAmount)}. Nếu hủy, {b.Quantity} vé sẽ trả về sự kiện và đơn chuyển sang 'Cần hoàn tiền (RefundRequired)' để Admin đối soát hoàn lại. Tiếp tục hủy?"
+                              : $"Xác nhận hủy vé miễn phí và hoàn lại {b.Quantity} vé về cho sự kiện '{b.EventTitle}'?")"
+                          data-confirm-ok="@(isPaidCancel ? "Xác nhận hủy & Yêu cầu hoàn tiền" : "Xác nhận hủy vé")"
                           data-confirm-variant="danger">
-                        <button type="submit" class="btn btn-outline-danger">
-                            Hủy vé
+                        <button type="submit" class="btn btn-outline-danger" id="cancelConfirmedBtn">
+                            @(isPaidCancel ? "Hủy đơn & Yêu cầu hoàn tiền" : "Hủy vé")
                         </button>
                     </form>
                 }
@@ -214,27 +451,65 @@
             const bookingId = card.dataset.bookingId;
             const currentStatus = card.dataset.status;
 
-            if (currentStatus !== 'Pending') return;
+            // Server-synced 5-minute countdown clock for AwaitingPayment
+            let expiredReached = false;
+            const countdownPill = document.getElementById('paymentCountdownPill');
+            const countdownText = document.getElementById('paymentCountdownText');
+            if (countdownPill && countdownText && currentStatus === 'AwaitingPayment') {
+                const initialSec = Math.max(0, Number(countdownPill.dataset.remainingSeconds || '0'));
+                const loadedAtMs = Date.now();
+
+                const formatSec = (s) => {
+                    const mins = Math.floor(s / 60);
+                    const secs = s % 60;
+                    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+                };
+
+                const tickCountdown = () => {
+                    const elapsedSec = Math.floor((Date.now() - loadedAtMs) / 1000);
+                    const rem = Math.max(0, initialSec - elapsedSec);
+                    countdownText.textContent = formatSec(rem);
+                    countdownPill.classList.toggle('is-urgent', rem <= 60);
+
+                    if (rem <= 0 && !expiredReached) {
+                        expiredReached = true;
+                        countdownText.textContent = '00:00 (Hết giờ)';
+                        const note = document.getElementById('paymentExpiryNote');
+                        if (note) {
+                            note.innerHTML = '<strong class="text-danger">Đã hết 5 phút giữ vé — hệ thống đang thu hồi vé tự động...</strong>';
+                        }
+                    }
+                };
+
+                tickCountdown();
+                setInterval(tickCountdown, 1000);
+            }
+
+            // Safeguard #6: Continue SignalR / polling through BOTH Pending and AwaitingPayment!
+            if (currentStatus !== 'Pending' && currentStatus !== 'AwaitingPayment') return;
 
             let lastPollAt = 0;
             const timer = setInterval(async () => {
                 const now = Date.now();
-                const minInterval = window.etSignalRConnected ? 5000 : 1400;
+                const minInterval = expiredReached
+                    ? 1200
+                    : (currentStatus === 'AwaitingPayment' ? (window.etSignalRConnected ? 6000 : 2500) : (window.etSignalRConnected ? 5000 : 1400));
                 if (now - lastPollAt < minInterval) return;
                 lastPollAt = now;
+
                 try {
                     const response = await fetch(`?handler=Json&id=${bookingId}`, { cache: 'no-store' });
                     if (!response.ok) return;
 
                     const data = await response.json();
-                    if (data.status && data.status !== 'Pending') {
+                    if (data.status && data.status !== currentStatus) {
                         clearInterval(timer);
                         window.location.reload();
                     }
                 } catch {
                     // Ignore transient polling errors
                 }
-            }, 1500);
+            }, 1200);
         })();
     </script>
 }

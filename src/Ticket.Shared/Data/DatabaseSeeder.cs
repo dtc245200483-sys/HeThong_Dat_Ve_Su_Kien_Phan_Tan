@@ -142,6 +142,36 @@ public static class DatabaseSeeder
         }
 
         await db.SaveChangesAsync(cancellationToken);
+        await BackfillConfirmedBookingPassesAsync(db, cancellationToken);
+    }
+
+    private static async Task BackfillConfirmedBookingPassesAsync(TicketingDbContext db, CancellationToken cancellationToken)
+    {
+        var confirmedWithoutPasses = await db.Bookings
+            .Include(b => b.Event)
+            .Include(b => b.TicketPasses)
+            .Where(b => b.Status == BookingStatus.Confirmed && !b.TicketPasses.Any())
+            .ToListAsync(cancellationToken);
+
+        if (confirmedWithoutPasses.Count == 0)
+        {
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        foreach (var booking in confirmedWithoutPasses)
+        {
+            if (booking.TotalAmount == 0m && booking.Event is not null && booking.Event.Price > 0m)
+            {
+                booking.TotalAmount = booking.Event.Price * booking.Quantity;
+            }
+
+            var issuedAt = booking.PaidAt ?? booking.ProcessedAt ?? now;
+            var passes = TicketPassFactory.CreateForBooking(booking.Id, booking.EventId, booking.UserId, booking.Quantity, issuedAt);
+            await db.TicketPasses.AddRangeAsync(passes, cancellationToken);
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
     }
 
     private static async Task SeedIdentityAccountsAsync(

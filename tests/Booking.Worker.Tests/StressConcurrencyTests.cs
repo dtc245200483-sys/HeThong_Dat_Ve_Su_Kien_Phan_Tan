@@ -94,7 +94,7 @@ public class StressConcurrencyTests
 
             var outcomes = await Task.WhenAll(tasks);
 
-            Assert.Equal(availableTickets, outcomes.Count(o => o == BookingProcessOutcome.Confirmed));
+            Assert.Equal(availableTickets, outcomes.Count(o => o == BookingProcessOutcome.AwaitingPayment));
             Assert.Equal(totalRequests - availableTickets, outcomes.Count(o => o == BookingProcessOutcome.Rejected));
 
             using (var scope = services.CreateScope())
@@ -103,11 +103,11 @@ public class StressConcurrencyTests
                 var ev = await db.Events.FirstAsync(e => e.Id == eventId);
                 Assert.Equal(0, ev.AvailableTickets);
 
-                var confirmedDb = await db.Bookings.CountAsync(b => b.EventId == eventId && b.Status == BookingStatus.Confirmed);
+                var awaitingDb = await db.Bookings.CountAsync(b => b.EventId == eventId && b.Status == BookingStatus.AwaitingPayment);
                 var rejectedDb = await db.Bookings.CountAsync(b => b.EventId == eventId && b.Status == BookingStatus.Rejected);
                 var outcomeEvents = await db.OutboxMessages.CountAsync(m => m.EventType == nameof(BookingOutcomeEvent));
 
-                Assert.Equal(availableTickets, confirmedDb);
+                Assert.Equal(availableTickets, awaitingDb);
                 Assert.Equal(totalRequests - availableTickets, rejectedDb);
                 Assert.Equal(totalRequests, outcomeEvents);
             }

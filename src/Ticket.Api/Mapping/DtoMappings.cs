@@ -59,8 +59,78 @@ public static class DtoMappings
             user.CreatedAt
         );
 
-    public static BookingDetailDto ToDetailDto(this Booking booking) =>
+    public static TicketPassDto ToDto(this TicketPass pass, bool includeQrSvg = true) =>
         new(
+            pass.Id,
+            pass.TicketIndex,
+            pass.TicketCode,
+            pass.IssuedAt,
+            pass.CheckedInAt,
+            pass.IsVoided,
+            includeQrSvg ? QrCodeHelper.BuildQrSvgDataUri(pass.TicketCode, pixelsPerModule: 5) : string.Empty
+        );
+
+    public static PaymentTransactionDto ToDto(this PaymentTransaction tx) =>
+        new(
+            tx.Id,
+            tx.BookingId,
+            tx.Provider,
+            tx.ExternalTransactionId,
+            tx.PaymentCode,
+            tx.ExpectedAmount,
+            tx.PaidAmount,
+            tx.Outcome,
+            tx.Note,
+            tx.ReceivedAt,
+            tx.ResolvedAt,
+            tx.ResolvedNote
+        );
+
+    public static BookingDetailDto ToDetailDto(
+        this Booking booking,
+        PaymentOptions? paymentOptions = null,
+        bool canMockPay = false,
+        bool includeQrDetails = true)
+    {
+        var effectiveTotal = booking.TotalAmount > 0m
+            ? booking.TotalAmount
+            : Math.Max(0m, (booking.Event?.Price ?? 0m) * booking.Quantity);
+
+        string? qrPayload = null;
+        string? qrSvgDataUri = null;
+        BankTransferInfoDto? bankInfo = null;
+
+        if (includeQrDetails &&
+            booking.Status == BookingStatus.AwaitingPayment &&
+            !string.IsNullOrWhiteSpace(booking.PaymentCode) &&
+            effectiveTotal > 0m)
+        {
+            var opts = paymentOptions ?? new PaymentOptions();
+            qrPayload = QrCodeHelper.BuildVietQrPayload(
+                opts.BankBin,
+                opts.AccountNumber,
+                effectiveTotal,
+                booking.PaymentCode);
+            qrSvgDataUri = QrCodeHelper.BuildQrSvgDataUri(qrPayload, pixelsPerModule: 6);
+            bankInfo = new BankTransferInfoDto(
+                opts.BankShortName,
+                opts.AccountNumber,
+                opts.AccountName,
+                booking.PaymentCode,
+                effectiveTotal);
+        }
+
+        var tickets = booking.TicketPasses?
+            .OrderBy(p => p.TicketIndex)
+            .Select(p => p.ToDto(includeQrDetails))
+            .ToList();
+
+        var transactions = booking.PaymentTransactions?
+            .OrderByDescending(t => t.ReceivedAt)
+            .Select(t => t.ToDto())
+            .ToList();
+
+        return new BookingDetailDto(
             booking.Id,
             booking.EventId,
             booking.Event?.Title ?? string.Empty,
@@ -75,6 +145,17 @@ public static class DtoMappings
             booking.CorrelationId,
             booking.RequestedAt,
             booking.ProcessedAt,
-            booking.CancelledAt
+            booking.CancelledAt,
+            effectiveTotal,
+            booking.PaymentCode,
+            booking.PaymentExpiresAt,
+            booking.PaidAt,
+            qrPayload,
+            qrSvgDataUri,
+            bankInfo,
+            canMockPay && booking.Status == BookingStatus.AwaitingPayment,
+            tickets,
+            transactions
         );
+    }
 }

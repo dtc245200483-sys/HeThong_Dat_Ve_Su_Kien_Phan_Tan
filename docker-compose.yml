@@ -61,6 +61,9 @@ services:
       Seed__DemoPassword: ${SEED_DEMO_PASSWORD}
       Seed__AdminPassword: ${SEED_ADMIN_PASSWORD}
       Auth__ExposeDemoResetToken: ${AUTH_EXPOSE_DEMO_RESET_TOKEN:-false}
+      Payment__HoldMinutes: ${PAYMENT_HOLD_MINUTES:-5}
+      Payment__AllowMockPayment: ${PAYMENT_ALLOW_MOCK:-false}
+      Payment__WebhookSecret: ${PAYMENT_WEBHOOK_SECRET:-}
       Cors__AllowedOrigins__0: http://localhost:${CLIENT_PORT:-5226}
       Cors__AllowedOrigins__1: http://127.0.0.1:${CLIENT_PORT:-5226}
       Cors__AllowedOrigins__2: http://ticket-client:8080
@@ -97,6 +100,7 @@ services:
       Worker__MaxRetries: 3
       Worker__RetryDelayMs: 1000
       Worker__HealthFilePath: /tmp/booking-worker-health
+      Payment__HoldMinutes: ${PAYMENT_HOLD_MINUTES:-5}
     healthcheck:
       test: ["CMD-SHELL", "test -f /tmp/booking-worker-health && find /tmp/booking-worker-health -mmin -1 | grep -q . || exit 1"]
       interval: 15s

@@ -1,11 +1,13 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Ticket.Api.Auth;
 using Ticket.Api.Hubs;
 using Ticket.Api.Mapping;
+using Ticket.Shared.Contracts;
 using Ticket.Shared.Data;
 using Ticket.Shared.DTOs;
 using Ticket.Shared.Entities;
@@ -51,7 +53,10 @@ public static class AdminEndpoints
                 .ToListAsync(ct);
 
             var pendingBookings = 0;
+            var awaitingPaymentBookings = 0;
             var confirmedBookings = 0;
+            var expiredBookings = 0;
+            var refundRequiredBookings = 0;
             var rejectedBookings = 0;
             var cancelledBookings = 0;
             var totalBookings = 0;
@@ -65,9 +70,18 @@ public static class AdminEndpoints
                     case BookingStatus.Pending:
                         pendingBookings += g.Count;
                         break;
+                    case BookingStatus.AwaitingPayment:
+                        awaitingPaymentBookings += g.Count;
+                        break;
                     case BookingStatus.Confirmed:
                         confirmedBookings += g.Count;
                         confirmedByEvent[g.EventId] = confirmedByEvent.GetValueOrDefault(g.EventId) + g.TotalQty;
+                        break;
+                    case BookingStatus.Expired:
+                        expiredBookings += g.Count;
+                        break;
+                    case BookingStatus.RefundRequired:
+                        refundRequiredBookings += g.Count;
                         break;
                     case BookingStatus.Rejected:
                         rejectedBookings += g.Count;
@@ -123,7 +137,10 @@ public static class AdminEndpoints
                 ConfirmedBookings: confirmedBookings,
                 RejectedBookings: rejectedBookings,
                 CancelledBookings: cancelledBookings,
-                TopEvents: topEvents));
+                TopEvents: topEvents,
+                AwaitingPaymentBookings: awaitingPaymentBookings,
+                ExpiredBookings: expiredBookings,
+                RefundRequiredBookings: refundRequiredBookings));
         })
         .WithName("GetAdminDashboard")
         .WithSummary("Thống kê doanh thu ước tính, tỉ lệ lấp đầy và trạng thái đơn cho trang quản trị")
@@ -536,11 +553,210 @@ public static class AdminEndpoints
                 .Take(limit)
                 .ToListAsync(ct);
 
-            return Results.Ok(rows.Select(b => b.ToDetailDto()).ToList());
+            return Results.Ok(rows.Select(b => b.ToDetailDto(includeQrDetails: false)).ToList());
         })
         .WithName("GetAdminBookings")
         .WithSummary("Tra cứu danh sách đơn đặt vé toàn hệ thống theo trạng thái, sự kiện hoặc từ khóa")
         .Produces<List<BookingDetailDto>>(StatusCodes.Status200OK);
+
+        group.MapGet("/payments/issues", async (TicketingDbContext db, CancellationToken ct) =>
+        {
+            var issues = await db.Bookings
+                .AsNoTracking()
+                .Include(b => b.Event)
+                .Include(b => b.User)
+                .Include(b => b.PaymentTransactions)
+                .Where(b => b.Status == BookingStatus.RefundRequired ||
+                            b.PaymentTransactions.Any(t =>
+                                t.ResolvedAt == null &&
+                                (t.Outcome == "Underpaid" ||
+                                 t.Outcome == "Overpaid" ||
+                                 t.Outcome == "LateAfterExpiry" ||
+                                 t.Outcome == "DuplicatePaymentAfterConfirm" ||
+                                 t.Outcome == "NotPayableState")))
+                .OrderByDescending(b => b.RequestedAt)
+                .Take(100)
+                .ToListAsync(ct);
+
+            return Results.Ok(issues.Select(b => b.ToDetailDto(includeQrDetails: false)).ToList());
+        })
+        .WithName("GetAdminPaymentIssues")
+        .WithSummary("Danh sách đơn cần hoàn tiền (RefundRequired) hoặc giao dịch lệch/trễ/trùng cần Admin đối soát")
+        .Produces<List<BookingDetailDto>>(StatusCodes.Status200OK);
+
+        group.MapPost("/bookings/{id:guid}/resolve-refund", async (
+            Guid id,
+            ResolveRefundRequest? req,
+            TicketingDbContext db,
+            CancellationToken ct) =>
+        {
+            var booking = await db.Bookings
+                .Include(b => b.Event)
+                .Include(b => b.User)
+                .Include(b => b.PaymentTransactions)
+                .FirstOrDefaultAsync(b => b.Id == id, ct);
+
+            if (booking is null)
+            {
+                return Results.NotFound(new { error = $"Không tìm thấy đơn '{id}'." });
+            }
+
+            var hasUnresolvedTx = booking.PaymentTransactions.Any(t => t.ResolvedAt == null && t.Outcome != "Matched");
+            if (booking.Status != BookingStatus.RefundRequired && !hasUnresolvedTx)
+            {
+                return Results.Conflict(new { error = "Đơn này không còn giao dịch chờ đối soát/hoàn tiền." });
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            var resolvedNote = string.IsNullOrWhiteSpace(req?.Note)
+                ? "Admin đã xác nhận hoàn tiền / đối soát xong."
+                : req.Note.Trim();
+            if (resolvedNote.Length > 300) resolvedNote = resolvedNote[..300];
+
+            foreach (var tx in booking.PaymentTransactions.Where(t => t.ResolvedAt == null && t.Outcome != "Matched"))
+            {
+                tx.ResolvedAt = now;
+                tx.ResolvedNote = resolvedNote;
+            }
+
+            if (booking.Status == BookingStatus.RefundRequired)
+            {
+                booking.Status = BookingStatus.Cancelled;
+                booking.CancelledAt ??= now;
+                var reasonText = $"[Đã hoàn tiền] {resolvedNote}";
+                booking.RejectionReason = reasonText.Length > 300 ? reasonText[..300] : reasonText;
+
+                var outcomeEvent = new BookingOutcomeEvent(
+                    MessageId: Guid.NewGuid(),
+                    BookingId: booking.Id,
+                    EventId: booking.EventId,
+                    UserId: booking.UserId,
+                    Quantity: booking.Quantity,
+                    Status: nameof(BookingStatus.Cancelled),
+                    RejectionReason: booking.RejectionReason,
+                    AvailableTickets: booking.Event?.AvailableTickets ?? 0,
+                    TotalTickets: booking.Event?.TotalTickets ?? 0,
+                    CorrelationId: booking.CorrelationId,
+                    OccurredAt: now);
+
+                await db.OutboxMessages.AddAsync(new OutboxMessage
+                {
+                    Id = outcomeEvent.MessageId,
+                    EventType = nameof(BookingOutcomeEvent),
+                    Payload = JsonSerializer.Serialize(outcomeEvent),
+                    CorrelationId = booking.CorrelationId,
+                    CreatedAt = now
+                }, ct);
+            }
+
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(booking.ToDetailDto(includeQrDetails: false));
+        })
+        .WithName("ResolveBookingRefund")
+        .WithSummary("Admin đánh dấu đã hoàn tiền / đối soát xong cho đơn RefundRequired")
+        .Produces<BookingDetailDto>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status404NotFound)
+        .Produces(StatusCodes.Status409Conflict);
+
+        group.MapPost("/tickets/check-in", async (
+            CheckInTicketRequest req,
+            HttpContext httpContext,
+            TicketingDbContext db,
+            CancellationToken ct) =>
+        {
+            var code = req.TicketCode?.Trim().ToUpperInvariant() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(code) || code.Length > 32)
+            {
+                return Results.BadRequest(new { error = "Mã vé QR không hợp lệ." });
+            }
+
+            var adminId = httpContext.User.GetUserId();
+            var pass = await db.TicketPasses
+                .AsNoTracking()
+                .Include(p => p.Event)
+                .Include(p => p.Booking)
+                .ThenInclude(b => b!.User)
+                .FirstOrDefaultAsync(p => p.TicketCode == code, ct);
+
+            if (pass is null)
+            {
+                return Results.NotFound(new { error = $"Không tìm thấy vé điện tử có mã '{code}'." });
+            }
+
+            if (pass.IsVoided || pass.Booking is null || pass.Booking.Status != BookingStatus.Confirmed)
+            {
+                return Results.Conflict(new
+                {
+                    error = $"Vé '{code}' đã bị vô hiệu hóa hoặc đơn chưa ở trạng thái Confirmed (trạng thái đơn: {pass.Booking?.Status.ToString() ?? "Unknown"})."
+                });
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            if (db.Database.IsRelational())
+            {
+                var updated = await db.TicketPasses
+                    .Where(p => p.Id == pass.Id && !p.IsVoided && p.CheckedInAt == null)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(p => p.CheckedInAt, now)
+                        .SetProperty(p => p.CheckedInByUserId, adminId), ct);
+
+                if (updated == 0)
+                {
+                    var latest = await db.TicketPasses
+                        .AsNoTracking()
+                        .Where(p => p.Id == pass.Id)
+                        .Select(p => new { p.CheckedInAt, p.IsVoided })
+                        .FirstOrDefaultAsync(ct);
+
+                    if (latest is { CheckedInAt: not null })
+                    {
+                        var vnChecked = latest.CheckedInAt.Value.ToOffset(TimeSpan.FromHours(7));
+                        return Results.Conflict(new
+                        {
+                            error = $"Vé '{code}' ĐÃ ĐƯỢC SOÁT VÀO CỔNG trước đó lúc {vnChecked:HH:mm:ss dd/MM/yyyy}! Không thể sử dụng lại."
+                        });
+                    }
+
+                    return Results.Conflict(new { error = $"Vé '{code}' không còn hợp lệ để soát vào cổng." });
+                }
+            }
+            else
+            {
+                var tracked = await db.TicketPasses.FirstAsync(p => p.Id == pass.Id, ct);
+                if (tracked.CheckedInAt.HasValue)
+                {
+                    var vnChecked = tracked.CheckedInAt.Value.ToOffset(TimeSpan.FromHours(7));
+                    return Results.Conflict(new
+                    {
+                        error = $"Vé '{code}' ĐÃ ĐƯỢC SOÁT VÀO CỔNG trước đó lúc {vnChecked:HH:mm:ss dd/MM/yyyy}! Không thể sử dụng lại."
+                    });
+                }
+
+                tracked.CheckedInAt = now;
+                tracked.CheckedInByUserId = adminId;
+                await db.SaveChangesAsync(ct);
+            }
+
+            return Results.Ok(new CheckInTicketResponse(
+                TicketPassId: pass.Id,
+                TicketCode: pass.TicketCode,
+                BookingId: pass.BookingId,
+                EventId: pass.EventId,
+                EventTitle: pass.Event?.Title ?? string.Empty,
+                AttendeeName: pass.Booking.User?.FullName ?? string.Empty,
+                AttendeeEmail: pass.Booking.User?.Email ?? string.Empty,
+                TicketIndex: pass.TicketIndex,
+                TotalQuantityInBooking: pass.Booking.Quantity,
+                CheckedInAt: now,
+                Message: $"Soát vé thành công! Vé #{pass.TicketIndex}/{pass.Booking.Quantity} hợp lệ cho sự kiện '{pass.Event?.Title}'."
+            ));
+        })
+        .WithName("CheckInTicketPass")
+        .WithSummary("Soát mã vé QR vào cổng (mỗi vé chỉ soát được đúng 1 lần, chống quét trùng đồng thời)")
+        .Produces<CheckInTicketResponse>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status404NotFound)
+        .Produces(StatusCodes.Status409Conflict);
 
         group.MapGet("/bookings/export", async (
             TicketingDbContext db,
@@ -555,15 +771,16 @@ public static class AdminEndpoints
                 .ToListAsync(ct);
 
             var sb = new StringBuilder();
-            sb.AppendLine("BookingId,CorrelationId,EventTitle,Venue,Category,UserFullName,UserEmail,Quantity,UnitPrice,TotalAmount,Status,RejectionReason,RequestedAt,ProcessedAt");
+            sb.AppendLine("BookingId,PaymentCode,CorrelationId,EventTitle,Venue,Category,UserFullName,UserEmail,Quantity,UnitPrice,TotalAmount,Status,RejectionReason,RequestedAt,PaymentExpiresAt,PaidAt,ProcessedAt");
 
             foreach (var b in rows)
             {
                 var unitPrice = b.Event?.Price ?? 0m;
-                var totalAmount = unitPrice * b.Quantity;
+                var totalAmount = b.TotalAmount > 0m ? b.TotalAmount : unitPrice * b.Quantity;
                 var row = new[]
                 {
                     EscapeCsv(b.Id.ToString()),
+                    EscapeCsv(b.PaymentCode ?? string.Empty),
                     EscapeCsv(b.CorrelationId),
                     EscapeCsv(b.Event?.Title ?? string.Empty),
                     EscapeCsv(b.Event?.Venue ?? string.Empty),
@@ -576,6 +793,8 @@ public static class AdminEndpoints
                     EscapeCsv(b.Status.ToString()),
                     EscapeCsv(b.RejectionReason ?? string.Empty),
                     EscapeCsv(b.RequestedAt.ToString("O", CultureInfo.InvariantCulture)),
+                    EscapeCsv(b.PaymentExpiresAt?.ToString("O", CultureInfo.InvariantCulture) ?? string.Empty),
+                    EscapeCsv(b.PaidAt?.ToString("O", CultureInfo.InvariantCulture) ?? string.Empty),
                     EscapeCsv(b.ProcessedAt?.ToString("O", CultureInfo.InvariantCulture) ?? string.Empty)
                 };
                 sb.AppendLine(string.Join(',', row));
@@ -607,6 +826,8 @@ public static class AdminEndpoints
             .AsNoTracking()
             .Include(b => b.Event)
             .Include(b => b.User)
+            .Include(b => b.TicketPasses)
+            .Include(b => b.PaymentTransactions)
             .AsQueryable();
 
         if (!string.IsNullOrWhiteSpace(status) &&
@@ -625,6 +846,7 @@ public static class AdminEndpoints
             var keyword = search.Trim().ToLower();
             query = query.Where(b =>
                 b.CorrelationId.ToLower().Contains(keyword) ||
+                (b.PaymentCode != null && b.PaymentCode.ToLower().Contains(keyword)) ||
                 b.Id.ToString().ToLower().Contains(keyword) ||
                 (b.User != null && (b.User.FullName.ToLower().Contains(keyword) || (b.User.Email ?? string.Empty).ToLower().Contains(keyword))) ||
                 (b.Event != null && b.Event.Title.ToLower().Contains(keyword)));

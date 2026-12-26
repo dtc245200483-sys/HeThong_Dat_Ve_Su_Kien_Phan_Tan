@@ -451,12 +451,13 @@ document.addEventListener('DOMContentLoaded', () => {
         connection.onreconnected(async () => {
             setSignalRState(true, 'Cập nhật trực tiếp', '#22c55e');
             const statusCard = document.getElementById('bookingStatusCard');
-            if (statusCard && statusCard.dataset.status === 'Pending' && statusCard.dataset.bookingId) {
+            const activeStatus = statusCard?.dataset.status;
+            if (statusCard && (activeStatus === 'Pending' || activeStatus === 'AwaitingPayment') && statusCard.dataset.bookingId) {
                 try {
                     const res = await fetch(`?handler=Json&id=${statusCard.dataset.bookingId}`, { cache: 'no-store' });
                     if (res.ok) {
                         const data = await res.json();
-                        if (data.status && data.status !== 'Pending') {
+                        if (data.status && data.status !== activeStatus) {
                             window.location.reload();
                         }
                     }

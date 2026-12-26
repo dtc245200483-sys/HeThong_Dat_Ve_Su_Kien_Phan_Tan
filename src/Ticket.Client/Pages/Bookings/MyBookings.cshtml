@@ -5,7 +5,7 @@
     ViewData["Title"] = "Vé của tôi";
     ViewData["ActiveNav"] = "MyBookings";
 
-    var statuses = new[] { "Pending", "Confirmed", "Rejected", "Cancelled" };
+    var statuses = new[] { "Pending", "AwaitingPayment", "Confirmed", "RefundRequired", "Expired", "Rejected", "Cancelled" };
 }
 
 <section class="et-page-header">
@@ -14,7 +14,7 @@
             <div>
                 <h1 class="et-page-title mb-1">Vé của tôi</h1>
                 <p class="et-page-sub mb-0">
-                    Theo dõi lịch sử yêu cầu đặt vé, kiểm tra trạng thái xác nhận và hủy vé khi cần.
+                    Theo dõi lịch sử đặt vé, hoàn tất thanh toán QR đúng hạn và xuất trình vé điện tử khi tham dự.
                 </p>
             </div>
             <a class="btn btn-primary px-3 py-2" asp-page="/Index">
@@ -27,13 +27,13 @@
 <div class="container py-4">
     <section class="et-toolbar mb-4">
         <div class="row g-3 align-items-center">
-            <div class="col-md-5 col-lg-4">
+            <div class="col-md-4 col-lg-3">
                 <div class="small text-muted">Tài khoản đang xem</div>
                 <div class="fw-semibold text-dark">@User.Identity?.Name</div>
                 <div class="small text-secondary">@User.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value</div>
             </div>
 
-            <div class="col-md-7 col-lg-8">
+            <div class="col-md-8 col-lg-9">
                 <div class="form-label">Lọc theo trạng thái</div>
                 <div class="et-cat-chips">
                     <a class="et-cat-chip @(string.IsNullOrWhiteSpace(Model.Status) ? "active" : "")"
@@ -78,10 +78,17 @@
                 var railClass = b.Status switch
                 {
                     "Confirmed" => "is-confirmed",
+                    "AwaitingPayment" => "is-awaiting",
                     "Pending" => "is-pending",
-                    "Rejected" => "is-rejected",
+                    "RefundRequired" => "is-refund",
+                    "Rejected" or "Expired" => "is-rejected",
                     _ => "is-cancelled"
                 };
+
+                var isAwaiting = b.Status == "AwaitingPayment";
+                var isConfirmed = b.Status == "Confirmed";
+                var isPaidCancel = isConfirmed && b.PaidAt.HasValue && b.TotalAmount > 0m;
+                var canCancel = isAwaiting || isConfirmed;
 
                 <article class="et-ticket-card" data-booking-card="@b.Id" data-booking-status="@b.Status">
                     <div class="et-ticket-rail @railClass"></div>
@@ -97,15 +104,28 @@
                             </span>
                         </div>
 
-                        @if (!string.IsNullOrWhiteSpace(b.RejectionReason))
+                        @if (isAwaiting && b.PaymentExpiresAt.HasValue)
+                        {
+                            <div class="small text-primary fw-semibold mt-2">
+                                Mã CK: <span class="mono-id badge bg-primary-subtle text-primary border">@b.PaymentCode</span>
+                                · Hạn thanh toán: @($"{b.PaymentExpiresAt.Value.ToLocalTime():HH:mm:ss dd/MM}")
+                            </div>
+                        }
+                        else if (isConfirmed && b.Tickets is { Count: > 0 })
+                        {
+                            <div class="small text-success fw-medium mt-2">
+                                Đã cấp @b.Tickets.Count vé điện tử QR (@string.Join(", ", b.Tickets.Select(t => t.TicketCode)))
+                            </div>
+                        }
+                        else if (!string.IsNullOrWhiteSpace(b.RejectionReason))
                         {
                             <div class="small text-danger fw-medium mt-2">
-                                Lý do từ chối: @b.RejectionReason
+                                @b.RejectionReason
                             </div>
                         }
 
                         <div class="d-flex flex-wrap align-items-center gap-3 mt-3 pt-2 small text-muted">
-                            <span><strong>Số lượng:</strong> @b.Quantity vé</span>
+                            <span><strong>Số lượng:</strong> @b.Quantity vé (@UiFormatters.FormatPrice(b.TotalAmount))</span>
                             <span>·</span>
                             <span><strong>Đặt lúc:</strong> @($"{b.RequestedAt.ToLocalTime():dd/MM/yyyy HH:mm:ss}")</span>
                             <span>·</span>
@@ -123,20 +143,25 @@
                         </div>
 
                         <div class="d-flex flex-wrap gap-2">
-                            <a class="btn btn-sm btn-outline-primary flex-grow-1"
+                            <a class="btn btn-sm @(isAwaiting ? "btn-primary" : "btn-outline-primary") flex-grow-1"
                                asp-page="/Bookings/Status" asp-route-id="@b.Id">
-                                Theo dõi
+                                @(isAwaiting ? "Thanh toán QR" : isConfirmed ? "Xem vé QR" : "Theo dõi")
                             </a>
-                            @if (b.Status == "Confirmed")
+                            @if (canCancel)
                             {
+                                var msg = isAwaiting
+                                    ? $"Bạn chưa thanh toán nên việc hủy sẽ trả ngay {b.Quantity} vé về cho sự kiện '{b.EventTitle}'. Tiếp tục?"
+                                    : isPaidCancel
+                                        ? $"Đơn đã thanh toán {UiFormatters.FormatPrice(b.TotalAmount)}. Hủy đơn sẽ trả vé về sự kiện và chuyển sang 'Cần hoàn tiền'. Tiếp tục?"
+                                        : $"Xác nhận hủy {b.Quantity} vé của sự kiện '{b.EventTitle}' và hoàn lại số lượng vé về kho?";
                                 <form method="post" asp-page-handler="Cancel"
-                                      data-confirm-message="Xác nhận hủy @b.Quantity vé của sự kiện '@b.EventTitle' và hoàn lại số lượng vé về kho?"
-                                      data-confirm-ok="Xác nhận hủy vé"
+                                      data-confirm-message="@msg"
+                                      data-confirm-ok="@(isAwaiting ? "Hủy giữ vé" : "Xác nhận hủy vé")"
                                       data-confirm-variant="danger">
                                     <input type="hidden" name="id" value="@b.Id" />
                                     <input type="hidden" name="status" value="@Model.Status" />
                                     <button type="submit" class="btn btn-sm btn-outline-danger">
-                                        Hủy vé
+                                        @(isAwaiting ? "Hủy giữ vé" : "Hủy vé")
                                     </button>
                                 </form>
                             }

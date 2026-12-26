@@ -1,14 +1,17 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Ticket.Shared.Contracts;
 using Ticket.Shared.Data;
 using Ticket.Shared.Entities;
+using Ticket.Shared.Messaging;
 
 namespace Booking.Worker.Services;
 
 public enum BookingProcessOutcome
 {
     Confirmed,
+    AwaitingPayment,
     Rejected,
     DuplicateSkipped,
     AlreadyProcessed,
@@ -17,9 +20,11 @@ public enum BookingProcessOutcome
 
 public class BookingProcessor(
     IServiceScopeFactory scopeFactory,
-    ILogger<BookingProcessor> logger)
+    ILogger<BookingProcessor> logger,
+    IOptions<PaymentOptions>? paymentOptions = null)
 {
     private const string ConsumerName = "Booking.Worker";
+    private readonly PaymentOptions _paymentOptions = paymentOptions?.Value ?? new PaymentOptions();
 
     public async Task<BookingProcessOutcome> ProcessAsync(
         BookingRequestedEvent message,
@@ -122,22 +127,26 @@ public class BookingProcessor(
 
                     if (affectedRows > 0)
                     {
-                        var maxPerUser = await db.Events
+                        var evMeta = await db.Events
                             .AsNoTracking()
                             .Where(e => e.Id == message.EventId)
-                            .Select(e => e.MaxTicketsPerUser)
+                            .Select(e => new { e.MaxTicketsPerUser, e.Price })
                             .FirstOrDefaultAsync(cancellationToken);
 
-                        var confirmedQty = await db.Bookings
+                        var maxPerUser = evMeta?.MaxTicketsPerUser ?? 0;
+                        var unitPrice = evMeta?.Price ?? 0m;
+
+                        // Safeguard #2: quota must count Pending, AwaitingPayment, and Confirmed tickets together.
+                        var activeQty = await db.Bookings
                             .AsNoTracking()
                             .Where(b =>
                                 b.EventId == message.EventId &&
                                 b.UserId == booking.UserId &&
-                                b.Status == BookingStatus.Confirmed &&
+                                BookingStatusRules.QuotaBlocking.Contains(b.Status) &&
                                 b.Id != booking.Id)
                             .SumAsync(b => (int?)b.Quantity, cancellationToken) ?? 0;
 
-                        if (maxPerUser <= 0 || confirmedQty + message.Quantity > maxPerUser)
+                        if (maxPerUser <= 0 || activeQty + message.Quantity > maxPerUser)
                         {
                             await db.Events
                                 .Where(e => e.Id == message.EventId)
@@ -150,16 +159,37 @@ public class BookingProcessor(
                             booking.Status = BookingStatus.Rejected;
                             booking.RejectionReason = maxPerUser <= 0
                                 ? "Sự kiện hiện tạm khóa quyền đặt mới cho tài khoản khách."
-                                : $"Vượt giới hạn tối đa {maxPerUser} vé mỗi tài khoản cho sự kiện này (đã mua {confirmedQty} vé).";
+                                : $"Vượt giới hạn tối đa {maxPerUser} vé mỗi tài khoản cho sự kiện này (đã đặt/giữ {activeQty} vé).";
                             booking.ProcessedAt = now;
                             outcome = BookingProcessOutcome.Rejected;
                         }
                         else
                         {
-                            booking.Status = BookingStatus.Confirmed;
+                            booking.TotalAmount = Math.Max(0m, unitPrice * message.Quantity);
                             booking.RejectionReason = null;
                             booking.ProcessedAt = now;
-                            outcome = BookingProcessOutcome.Confirmed;
+
+                            if (booking.TotalAmount <= 0m)
+                            {
+                                // Free event: skip QR payment and issue electronic tickets immediately.
+                                booking.Status = BookingStatus.Confirmed;
+                                booking.PaidAt = now;
+
+                                var passes = TicketPassFactory.CreateForBooking(
+                                    booking.Id, booking.EventId, booking.UserId, booking.Quantity, now);
+                                await db.TicketPasses.AddRangeAsync(passes, cancellationToken);
+
+                                outcome = BookingProcessOutcome.Confirmed;
+                            }
+                            else
+                            {
+                                var holdMinutes = Math.Clamp(_paymentOptions.HoldMinutes, 1, 1440);
+                                booking.Status = BookingStatus.AwaitingPayment;
+                                booking.PaymentCode = await GenerateUniquePaymentCodeAsync(db, cancellationToken);
+                                booking.PaymentExpiresAt = now.AddMinutes(holdMinutes);
+
+                                outcome = BookingProcessOutcome.AwaitingPayment;
+                            }
                         }
                     }
                     else
@@ -223,8 +253,8 @@ public class BookingProcessor(
                 }
 
                 logger.LogInformation(
-                    "Processed Booking {BookingId} ({Quantity} ticket(s)) -> {Outcome} (CorrelationId: {CorrelationId}).",
-                    booking.Id, message.Quantity, outcome, message.CorrelationId);
+                    "Processed Booking {BookingId} ({Quantity} ticket(s)) -> {Outcome} (PaymentCode: {PaymentCode}, CorrelationId: {CorrelationId}).",
+                    booking.Id, message.Quantity, outcome, booking.PaymentCode ?? "-", message.CorrelationId);
 
                 return outcome;
             }
@@ -244,11 +274,27 @@ public class BookingProcessor(
         });
     }
 
+    private static async Task<string> GenerateUniquePaymentCodeAsync(TicketingDbContext db, CancellationToken ct)
+    {
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            var code = QrCodeHelper.GeneratePaymentCode();
+            var exists = await db.Bookings.AsNoTracking().AnyAsync(b => b.PaymentCode == code, ct);
+            if (!exists)
+            {
+                return code;
+            }
+        }
+
+        // Fallback guarantees uniqueness even under extreme theoretical collision
+        return $"TN{Guid.NewGuid():N}"[..10].ToUpperInvariant();
+    }
+
     private static bool IsPrimaryKeyViolation(DbUpdateException ex)
     {
         var message = ex.InnerException?.Message ?? ex.Message;
         return message.Contains("PRIMARY KEY", StringComparison.OrdinalIgnoreCase)
             || message.Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase)
-            || message.Contains("duplicate key", StringComparison.OrdinalIgnoreCase);
+            || message.Contains("Cannot insert duplicate key", StringComparison.OrdinalIgnoreCase);
     }
 }

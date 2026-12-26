@@ -48,6 +48,9 @@ public class TicketApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Seed:DemoPassword", "User@Test2026!");
         builder.UseSetting("Seed:AdminPassword", "Admin@Test2026!");
         builder.UseSetting("Auth:ExposeDemoResetToken", "true");
+        builder.UseSetting("Payment:HoldMinutes", "5");
+        builder.UseSetting("Payment:AllowMockPayment", "true");
+        builder.UseSetting("Payment:WebhookSecret", "TestOnly-WebhookSecret-2026");
         builder.ConfigureServices(services =>
         {
             services.RemoveAll<DbContextOptions<TicketingDbContext>>();

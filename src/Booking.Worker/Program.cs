@@ -31,10 +31,14 @@ builder.Services.Configure<RabbitMqOptions>(
     builder.Configuration.GetSection(RabbitMqOptions.SectionName));
 builder.Services.Configure<WorkerOptions>(
     builder.Configuration.GetSection(WorkerOptions.SectionName));
+builder.Services.Configure<PaymentOptions>(
+    builder.Configuration.GetSection(PaymentOptions.SectionName));
 
 builder.Services.AddSingleton<WorkerHealthState>();
 builder.Services.AddSingleton<BookingProcessor>();
+builder.Services.AddSingleton<PaymentExpiryProcessor>();
 builder.Services.AddHostedService<BookingConsumerWorker>();
+builder.Services.AddHostedService<PaymentExpiryWorker>();
 
 builder.Services.AddHealthChecks()
     .AddCheck<WorkerHealthCheck>("booking_worker");

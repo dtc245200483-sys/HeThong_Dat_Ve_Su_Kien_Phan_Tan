@@ -7,7 +7,7 @@
     ViewData["Title"] = "Giám sát hệ thống";
     ViewData["ActiveNav"] = "System";
 
-    var actions = new[] { "BookingConfirmed", "BookingRejected", "BookingCancelled" };
+    var actions = new[] { "BookingAwaitingPayment", "BookingConfirmed", "BookingExpired", "BookingRefundRequired", "BookingRejected", "BookingCancelled" };
 }
 
 <section class="et-page-header">
@@ -47,7 +47,7 @@
                         </span>
                     </div>
                     <div class="small text-muted mt-2">
-                        Tổng đơn: <strong>@ov.TotalBookings</strong> (Chờ: @ov.PendingBookings · OK: @ov.ConfirmedBookings · Hủy: @ov.CancelledBookings)
+                        Tổng đơn: <strong>@ov.TotalBookings</strong> (Chờ: @ov.PendingBookings · Chờ QR: @ov.AwaitingPaymentBookings · OK: @ov.ConfirmedBookings · Hết hạn: @ov.ExpiredBookings · Hoàn tiền: @ov.RefundRequiredBookings)
                     </div>
                 </div>
             </div>

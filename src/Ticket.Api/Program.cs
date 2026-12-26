@@ -12,6 +12,7 @@ using Ticket.Api.Endpoints;
 using Ticket.Api.Hubs;
 using Ticket.Api.Messaging;
 using Ticket.Api.Middleware;
+using Ticket.Api.Services;
 using Ticket.Shared.Data;
 using Ticket.Shared.Entities;
 using Ticket.Shared.Messaging;
@@ -68,7 +69,10 @@ builder.Services.Configure<SeedOptions>(
     builder.Configuration.GetSection(SeedOptions.SectionName));
 builder.Services.Configure<AuthSecurityOptions>(
     builder.Configuration.GetSection(AuthSecurityOptions.SectionName));
+builder.Services.Configure<PaymentOptions>(
+    builder.Configuration.GetSection(PaymentOptions.SectionName));
 builder.Services.AddScoped<JwtTokenService>();
+builder.Services.AddScoped<PaymentService>();
 
 var jwtSection = builder.Configuration.GetSection(JwtOptions.SectionName);
 var jwtKey = jwtSection["Key"] ?? string.Empty;
@@ -289,6 +293,7 @@ app.MapAuthEndpoints();
 app.MapEventEndpoints();
 app.MapUserEndpoints();
 app.MapBookingEndpoints();
+app.MapPaymentEndpoints();
 app.MapSystemEndpoints();
 app.MapAdminEndpoints();
 app.MapHub<TicketHub>("/hubs/tickets");

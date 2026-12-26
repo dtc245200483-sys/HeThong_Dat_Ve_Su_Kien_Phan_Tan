@@ -8,7 +8,10 @@ public static class UiFormatters
     public static string GetStatusBadgeClass(string status) => status switch
     {
         "Pending" => "et-status-pill et-status-pending",
+        "AwaitingPayment" => "et-status-pill et-status-awaiting",
         "Confirmed" => "et-status-pill et-status-confirmed",
+        "Expired" => "et-status-pill et-status-rejected",
+        "RefundRequired" => "et-status-pill et-status-refund",
         "Rejected" => "et-status-pill et-status-rejected",
         "Cancelled" => "et-status-pill et-status-cancelled",
         _ => "et-status-pill et-status-cancelled"
@@ -16,8 +19,11 @@ public static class UiFormatters
 
     public static string GetStatusShortLabel(string status) => status switch
     {
-        "Pending" => "Đang xử lý",
+        "Pending" => "Đang giữ vé",
+        "AwaitingPayment" => "Chờ thanh toán QR",
         "Confirmed" => "Đã xác nhận",
+        "Expired" => "Hết hạn giữ vé",
+        "RefundRequired" => "Cần hoàn tiền",
         "Rejected" => "Bị từ chối",
         "Cancelled" => "Đã hủy",
         _ => status
@@ -25,8 +31,11 @@ public static class UiFormatters
 
     public static string GetStatusLabel(string status) => status switch
     {
-        "Pending" => "Đang chờ xử lý",
-        "Confirmed" => "Đã xác nhận",
+        "Pending" => "Đang chờ giữ vé",
+        "AwaitingPayment" => "Đang giữ vé · Chờ thanh toán QR",
+        "Confirmed" => "Đã xác nhận & Cấp vé",
+        "Expired" => "Hết hạn giữ vé (đã trả vé)",
+        "RefundRequired" => "Cần hoàn tiền / Đối soát",
         "Rejected" => "Bị từ chối",
         "Cancelled" => "Đã hủy",
         _ => status
@@ -68,6 +77,9 @@ public static class UiFormatters
     public static string GetAuditActionBadgeClass(string action) => action switch
     {
         "BookingConfirmed" => "et-status-pill et-status-confirmed",
+        "BookingAwaitingPayment" => "et-status-pill et-status-awaiting",
+        "BookingRefundRequired" => "et-status-pill et-status-refund",
+        "BookingExpired" => "et-status-pill et-status-rejected",
         "BookingRejected" => "et-status-pill et-status-rejected",
         "BookingCancelled" => "et-status-pill et-status-cancelled",
         _ => "et-status-pill et-status-pending"
@@ -76,9 +88,23 @@ public static class UiFormatters
     public static string GetAuditActionLabel(string action) => action switch
     {
         "BookingConfirmed" => "Xác nhận vé",
+        "BookingAwaitingPayment" => "Giữ vé chờ QR",
+        "BookingExpired" => "Hết hạn giữ vé",
+        "BookingRefundRequired" => "Cần hoàn tiền",
         "BookingRejected" => "Từ chối vé",
         "BookingCancelled" => "Hủy & hoàn vé",
         _ => action
+    };
+
+    public static string GetPaymentOutcomeLabel(string outcome) => outcome switch
+    {
+        "Matched" => "Khớp số tiền",
+        "Underpaid" => "Chuyển thiếu tiền",
+        "Overpaid" => "Chuyển dư tiền",
+        "LateAfterExpiry" => "Chuyển sau hết hạn",
+        "DuplicatePaymentAfterConfirm" => "Chuyển trùng sau xác nhận",
+        "NotPayableState" => "Trạng thái không hợp lệ",
+        _ => outcome
     };
 
     public static string ResolveEventImageUrl(string? imageUrl, string? category) =>
