@@ -15,10 +15,10 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>@ViewData["Title"] - EventTicket</title>
+    <title>@ViewData["Title"] - TickNode</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
     <script type="importmap"></script>
     <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
@@ -27,92 +27,144 @@
 <body class="d-flex flex-column min-vh-100"
       data-signalr-hub="@($"{ApiClient.PublicApiBaseUrl}/hubs/tickets")"
       data-signalr-token="@(hubToken ?? string.Empty)">
-    <header class="sticky-top">
-        <nav class="navbar navbar-expand-lg navbar-dark et-navbar">
-            <div class="container">
-                <a class="et-brand me-lg-4" asp-page="/Index">
-                    <span class="et-brand-mark" aria-hidden="true">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z" />
-                            <path d="M13 5v2" />
-                            <path d="M13 17v2" />
-                            <path d="M13 11v2" />
-                        </svg>
-                    </span>
-                    <span>EventTicket</span>
-                </a>
+    @{
+        var activeCat = Context.Request.Query["category"].ToString();
+        var activeLoc = Context.Request.Query["location"].ToString();
+        var currentPagePath = ViewContext.RouteData.Values["page"]?.ToString() ?? string.Empty;
+        var isHomePage = string.Equals(currentPagePath, "/Index", StringComparison.OrdinalIgnoreCase);
 
-                <button class="navbar-toggler border-0 shadow-none" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav"
-                        aria-controls="mainNav" aria-expanded="false" aria-label="Mở menu điều hướng">
-                    <span class="navbar-toggler-icon"></span>
-                </button>
+        var navCategories = new[]
+        {
+            "Âm nhạc",
+            "Concert",
+            "Văn hóa nghệ thuật",
+            "Workshop",
+            "Triển lãm",
+            "Thể thao"
+        };
 
-                <div class="collapse navbar-collapse mt-2 mt-lg-0" id="mainNav">
-                    <ul class="navbar-nav et-nav-links me-auto mb-2 mb-lg-0">
-                        <li class="nav-item">
-                            <a class="nav-link et-nav-pill @(ViewData["ActiveNav"]?.ToString() == "Events" ? "active" : "")"
-                               asp-page="/Index">Khám phá sự kiện</a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link et-nav-pill @(ViewData["ActiveNav"]?.ToString() == "MyBookings" ? "active" : "")"
-                               asp-page="/Bookings/MyBookings">Vé của tôi</a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link et-nav-pill @(ViewData["ActiveNav"]?.ToString() == "Status" ? "active" : "")"
-                               asp-page="/Bookings/Status">Tra cứu đơn</a>
-                        </li>
-                        @if (isAdmin)
-                        {
+        var navLocations = new[]
+        {
+            "Hà Nội",
+            "TP.HCM",
+            "Đà Nẵng",
+            "Đà Lạt",
+            "Phú Thọ",
+            "Hưng Yên",
+            "Quảng Nam"
+        };
+    }
+
+    <header class="sticky-top tn-header-wrap">
+        <!-- Tier 1: White Brand & Account Bar (TicketGo layout without search bar) -->
+        <div class="tn-topbar">
+            <nav class="navbar navbar-expand-lg navbar-light py-0">
+                <div class="container">
+                    <a class="tn-brand" asp-page="/Index" title="TickNode - Hệ thống vé sự kiện phân tán">
+                        <img src="~/images/brand/ticknode-logo.png"
+                             alt="TickNode - Hệ thống vé sự kiện phân tán"
+                             class="tn-brand-logo" />
+                    </a>
+
+                    <button class="navbar-toggler border shadow-none" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav"
+                            aria-controls="mainNav" aria-expanded="false" aria-label="Mở menu điều hướng">
+                        <span class="navbar-toggler-icon"></span>
+                    </button>
+
+                    <div class="collapse navbar-collapse mt-2 mt-lg-0" id="mainNav">
+                        <ul class="navbar-nav tn-top-links ms-lg-auto me-lg-3 mb-2 mb-lg-0 align-items-lg-center">
                             <li class="nav-item">
-                                <a class="nav-link et-nav-pill @(ViewData["ActiveNav"]?.ToString() == "System" ? "active" : "")"
-                                   asp-page="/System/Index">Giám sát</a>
+                                <a class="nav-link tn-top-link @(ViewData["ActiveNav"]?.ToString() == "MyBookings" ? "active" : "")"
+                                   asp-page="/Bookings/MyBookings">Vé của tôi</a>
                             </li>
                             <li class="nav-item">
-                                <a class="nav-link et-nav-pill @(ViewData["ActiveNav"]?.ToString() == "Admin" ? "active" : "")"
-                                   asp-page="/Admin/Index">Quản trị</a>
+                                <a class="nav-link tn-top-link @(ViewData["ActiveNav"]?.ToString() == "Status" ? "active" : "")"
+                                   asp-page="/Bookings/Status">Tra cứu đơn</a>
                             </li>
-                        }
-                    </ul>
+                            @if (isAdmin)
+                            {
+                                <li class="nav-item">
+                                    <a class="nav-link tn-top-link @(ViewData["ActiveNav"]?.ToString() == "System" ? "active" : "")"
+                                       asp-page="/System/Index">Giám sát</a>
+                                </li>
+                                <li class="nav-item">
+                                    <a class="nav-link tn-top-link @(ViewData["ActiveNav"]?.ToString() == "Admin" ? "active" : "")"
+                                       asp-page="/Admin/Index">Quản trị</a>
+                                </li>
+                            }
+                        </ul>
 
-                    <div class="d-flex flex-wrap align-items-center gap-2">
-                        <span class="et-nav-meta" id="etRealtimePill" title="Kết nối SignalR thời gian thực">
-                            <span class="et-live-dot" id="etRealtimeDot" style="background: #f59e0b;" aria-hidden="true"></span>
-                            <span id="etRealtimeLabel">Đang nối</span>
-                        </span>
-                        @if (isAdmin)
-                        {
-                            <a class="et-nav-meta" href="@($"{ApiClient.PublicApiBaseUrl}/swagger")" target="_blank" rel="noopener">
-                                <span class="et-live-dot" aria-hidden="true"></span>
-                                <span>Swagger</span>
-                            </a>
-                        }
+                        <div class="d-flex flex-wrap align-items-center gap-2 pb-2 pb-lg-0">
+                            <span class="tn-live-pill" id="etRealtimePill" title="Kết nối SignalR thời gian thực">
+                                <span class="et-live-dot" id="etRealtimeDot" style="background: #f59e0b;" aria-hidden="true"></span>
+                                <span id="etRealtimeLabel">Đang nối</span>
+                            </span>
+                            @if (isAdmin)
+                            {
+                                <a class="tn-live-pill text-decoration-none" href="@($"{ApiClient.PublicApiBaseUrl}/swagger")" target="_blank" rel="noopener">
+                                    <span class="et-live-dot" aria-hidden="true"></span>
+                                    <span>Swagger</span>
+                                </a>
+                            }
 
-                        @if (isAuthenticated)
-                        {
-                            <a class="et-nav-meta text-decoration-none @(ViewData["ActiveNav"]?.ToString() == "Profile" ? "border-light" : "")"
-                               asp-page="/Account/Profile" id="navAccountProfileLink" title="Hồ sơ tài khoản">
-                                <span class="badge @(isAdmin ? "bg-warning text-dark" : "bg-primary") me-1">@(isAdmin ? "Admin" : "Khách")</span>
-                                <span class="fw-semibold text-white">@displayName</span>
-                            </a>
-                            <form method="post" asp-page="/Account/Logout" class="d-inline">
-                                <button type="submit" class="btn btn-outline-light btn-sm" id="navLogoutBtn" style="border-radius: 999px;">
-                                    Đăng xuất
-                                </button>
-                            </form>
-                        }
-                        else
-                        {
-                            <a class="btn btn-outline-light btn-sm" asp-page="/Account/Login" id="navLoginBtn" style="border-radius: 999px;">
-                                Đăng nhập
-                            </a>
-                            <a class="btn btn-primary btn-sm fw-semibold" asp-page="/Account/Register" id="navRegisterBtn" style="border-radius: 999px;">
-                                Đăng ký
-                            </a>
-                        }
+                            @if (isAuthenticated)
+                            {
+                                <a class="tn-user-pill text-decoration-none @(ViewData["ActiveNav"]?.ToString() == "Profile" ? "is-active" : "")"
+                                   asp-page="/Account/Profile" id="navAccountProfileLink" title="Hồ sơ tài khoản">
+                                    <span class="badge @(isAdmin ? "bg-warning text-dark" : "bg-primary") me-1">@(isAdmin ? "Admin" : "Khách")</span>
+                                    <span class="fw-semibold">@displayName</span>
+                                </a>
+                                <form method="post" asp-page="/Account/Logout" class="d-inline">
+                                    <button type="submit" class="btn btn-outline-secondary btn-sm px-3" id="navLogoutBtn" style="border-radius: 999px;">
+                                        Đăng xuất
+                                    </button>
+                                </form>
+                            }
+                            else
+                            {
+                                <a class="tn-auth-link" asp-page="/Account/Login" id="navLoginBtn">Đăng nhập</a>
+                                <a class="btn tn-register-btn btn-sm" asp-page="/Account/Register" id="navRegisterBtn">Đăng ký</a>
+                            }
+                        </div>
                     </div>
                 </div>
+            </nav>
+        </div>
+
+        <!-- Tier 2: Gradient Category & Location Bar (TicketGo layout) -->
+        <div class="tn-catbar">
+            <div class="container d-flex flex-wrap flex-lg-nowrap align-items-center justify-content-between gap-2">
+                <nav class="tn-cat-scroll" aria-label="Danh mục sự kiện">
+                    <a class="tn-cat-link @(isHomePage && string.IsNullOrWhiteSpace(activeCat) ? "active" : "")"
+                       asp-page="/Index">
+                        Tất cả sự kiện
+                    </a>
+                    @foreach (var cat in navCategories)
+                    {
+                        var isCatActive = string.Equals(activeCat, cat, StringComparison.OrdinalIgnoreCase);
+                        <a class="tn-cat-link @(isCatActive ? "active" : "")"
+                           asp-page="/Index"
+                           asp-route-category="@cat"
+                           asp-route-location="@(string.IsNullOrWhiteSpace(activeLoc) ? null : activeLoc)">
+                            @cat
+                        </a>
+                    }
+                </nav>
+
+                <div class="tn-loc-box flex-shrink-0">
+                    <select id="navLocationSelect"
+                            class="form-select form-select-sm tn-loc-select"
+                            data-active-category="@activeCat"
+                            aria-label="Chọn địa điểm">
+                        <option value="">Chọn địa điểm</option>
+                        @foreach (var loc in navLocations)
+                        {
+                            <option value="@loc" selected="@(string.Equals(activeLoc, loc, StringComparison.OrdinalIgnoreCase))">@loc</option>
+                        }
+                    </select>
+                </div>
             </div>
-        </nav>
+        </div>
     </header>
 
     <main role="main" class="flex-grow-1 pb-5">
@@ -149,7 +201,7 @@
 
     <footer class="et-footer py-3 mt-auto">
         <div class="container d-flex flex-wrap justify-content-between align-items-center gap-2">
-            <span>EventTicket · Hệ thống đặt vé sự kiện phân tán (Đề tài 03)</span>
+            <span>TickNode · Hệ thống vé sự kiện phân tán (Đề tài 03)</span>
             <div class="d-flex align-items-center gap-3">
                 <a class="text-decoration-none text-muted" asp-page="/Bookings/Status">Tra cứu đơn</a>
                 @if (isAdmin)

@@ -82,39 +82,15 @@
 </section>
 
 <div class="container py-4">
-    <section class="et-toolbar mb-4">
-        <form method="get" class="row g-3 align-items-end">
+    <!-- Compact TicketGo Filter Strip (no search input, categories & location live in header bar) -->
+    <section class="et-toolbar mb-4 py-3">
+        <form method="get" class="row g-2 align-items-end">
             <input type="hidden" name="category" value="@Model.Category" />
+            <input type="hidden" name="location" value="@Model.Location" />
 
-            <div class="col-lg-4 col-md-6">
-                <label class="form-label" for="searchInput">Tìm kiếm sự kiện</label>
-                <div class="input-group">
-                    <span class="input-group-text bg-white border-end-0 text-muted" style="border-radius: 8px 0 0 8px; border-color: var(--et-border);">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <circle cx="11" cy="11" r="8" />
-                            <path d="m21 21-4.3-4.3" />
-                        </svg>
-                    </span>
-                    <input id="searchInput" name="search" value="@Model.Search"
-                           class="form-control border-start-0 ps-1"
-                           placeholder="Tên sự kiện, địa điểm..." />
-                </div>
-            </div>
-
-            <div class="col-lg-3 col-md-6">
-                <label class="form-label" for="locationSelect">Khu vực</label>
-                <select id="locationSelect" name="location" class="form-select">
-                    <option value="">Tất cả khu vực</option>
-                    @foreach (var loc in Model.Locations)
-                    {
-                        <option value="@loc" selected="@(string.Equals(Model.Location, loc, StringComparison.OrdinalIgnoreCase))">@loc</option>
-                    }
-                </select>
-            </div>
-
-            <div class="col-lg-2 col-md-6">
+            <div class="col-lg-3 col-sm-6">
                 <label class="form-label" for="priceRangeSelect">Mức giá</label>
-                <select id="priceRangeSelect" name="priceRange" class="form-select">
+                <select id="priceRangeSelect" name="priceRange" class="form-select form-select-sm">
                     <option value="" selected="@(string.IsNullOrWhiteSpace(Model.PriceRange))">Mọi mức giá</option>
                     <option value="free" selected="@(Model.PriceRange == "free")">Miễn phí (0đ)</option>
                     <option value="under200" selected="@(Model.PriceRange == "under200")">Dưới 200.000 đ</option>
@@ -123,9 +99,9 @@
                 </select>
             </div>
 
-            <div class="col-lg-3 col-md-6">
+            <div class="col-lg-3 col-sm-6">
                 <label class="form-label" for="sortSelect">Sắp xếp</label>
-                <select id="sortSelect" name="sortBy" class="form-select">
+                <select id="sortSelect" name="sortBy" class="form-select form-select-sm">
                     <option value="date_asc" selected="@(string.IsNullOrWhiteSpace(Model.SortBy) || Model.SortBy == "date_asc")">Sắp diễn ra</option>
                     <option value="date_desc" selected="@(Model.SortBy == "date_desc")">Muộn nhất trước</option>
                     <option value="price_asc" selected="@(Model.SortBy == "price_asc")">Giá thấp → cao</option>
@@ -138,50 +114,33 @@
                 <label class="form-label" for="fromDateInput">Từ ngày</label>
                 <input id="fromDateInput" type="date" name="fromDate"
                        value="@(Model.FromDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))"
-                       class="form-control" />
+                       class="form-control form-control-sm" />
             </div>
 
             <div class="col-lg-2 col-sm-6">
                 <label class="form-label" for="toDateInput">Đến ngày</label>
                 <input id="toDateInput" type="date" name="toDate"
                        value="@(Model.ToDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))"
-                       class="form-control" />
+                       class="form-control form-control-sm" />
             </div>
 
-            <div class="col-lg-4 col-md-6">
-                <div class="form-check mt-md-4 pt-1">
+            <div class="col-lg-2 col-12 d-flex gap-2 justify-content-lg-end">
+                <button type="submit" name="p" value="1" class="btn btn-primary btn-sm px-3 flex-grow-1 flex-lg-grow-0">Lọc</button>
+                @if (Model.HasActiveFilters)
+                {
+                    <a class="btn btn-outline-secondary btn-sm" asp-page="/Index">Đặt lại</a>
+                }
+            </div>
+
+            <div class="col-12 pt-1">
+                <div class="form-check mb-0">
                     <input class="form-check-input" type="checkbox" id="onlyAvailableCheck" name="onlyAvailable" value="true" checked="@Model.OnlyAvailable" />
-                    <label class="form-check-label fw-medium" for="onlyAvailableCheck">
+                    <label class="form-check-label small fw-medium text-secondary" for="onlyAvailableCheck">
                         Chỉ hiện sự kiện còn vé &amp; đang mở bán
                     </label>
                 </div>
             </div>
-
-            <div class="col-lg-4 col-md-6 d-flex gap-2 justify-content-lg-end">
-                <button type="submit" name="p" value="1" class="btn btn-primary px-4">Áp dụng bộ lọc</button>
-                @if (Model.HasActiveFilters)
-                {
-                    <a class="btn btn-outline-secondary" asp-page="/Index">Đặt lại</a>
-                }
-            </div>
         </form>
-
-        @if (Model.Categories.Count > 0)
-        {
-            <div class="et-cat-chips mt-3 pt-3 border-top">
-                <a class="et-cat-chip @(string.IsNullOrWhiteSpace(Model.Category) ? "active" : "")"
-                   asp-page="/Index" asp-all-route-data="@Model.BuildRouteValues(clearCategory: true, pageOverride: 1)">
-                    Tất cả
-                </a>
-                @foreach (var cat in Model.Categories)
-                {
-                    <a class="et-cat-chip @(string.Equals(Model.Category, cat, StringComparison.OrdinalIgnoreCase) ? "active" : "")"
-                       asp-page="/Index" asp-all-route-data="@Model.BuildRouteValues(categoryOverride: cat, pageOverride: 1)">
-                        @cat
-                    </a>
-                }
-            </div>
-        }
     </section>
 
     @if (!string.IsNullOrWhiteSpace(Model.ConnectionWarning))
@@ -246,7 +205,7 @@
 
                         <a asp-page="/Events/Details" asp-route-id="@ev.Id"
                            class="et-cover-16x9">
-                            <img src="@coverUrl" alt="@ev.Title" loading="lazy"
+                            <img src="@coverUrl" alt="@ev.Title" loading="eager"
                                  onerror="this.onerror=null;this.src='/images/events/tg-01-beethoven.jpg';" />
                             <div class="et-cover-badges">
                                 <span class="et-cover-cat">@ev.Category</span>

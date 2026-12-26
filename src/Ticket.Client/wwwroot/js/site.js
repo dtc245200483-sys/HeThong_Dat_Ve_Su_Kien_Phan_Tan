@@ -1,4 +1,20 @@
 document.addEventListener('DOMContentLoaded', () => {
+    // 0. Header Tier-2 location selector (safe data-attribute binding, avoids inline Razor JS interpolation)
+    const navLocationSelect = document.getElementById('navLocationSelect');
+    if (navLocationSelect) {
+        navLocationSelect.addEventListener('change', () => {
+            const url = new URL(window.location.origin + '/');
+            const activeCategory = navLocationSelect.dataset.activeCategory;
+            if (activeCategory) {
+                url.searchParams.set('category', activeCategory);
+            }
+            if (navLocationSelect.value) {
+                url.searchParams.set('location', navLocationSelect.value);
+            }
+            window.location.href = url.toString();
+        });
+    }
+
     // 1. Copy-to-clipboard buttons for IDs
     document.querySelectorAll('[data-copy-text]').forEach((btn) => {
         btn.addEventListener('click', async () => {
