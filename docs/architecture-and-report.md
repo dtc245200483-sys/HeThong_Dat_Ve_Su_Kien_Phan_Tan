@@ -27,14 +27,14 @@ flowchart LR
     EventsEx -->|"SignalR subscriber (TTL 60s)"| RealtimeQ["realtime.booking.events"]
     AuditQ -->|"Idempotent Consumer"| AuditWorker["Audit.Worker"]
     AuditWorker -->|"INSERT AuditLogs + ProcessedMessages"| Db
-    RealtimeQ -->|"Broadcast InventoryUpdated & BookingStatusUpdated"| Api
+    RealtimeQ -->|"Broadcast InventoryUpdated, BookingStatusUpdated & EventSaleStatusUpdated"| Api
 ```
 
 ---
 
 ## 2. Thiết kế cơ sở dữ liệu (ERD)
 
-Cơ sở dữ liệu sử dụng **SQL Server 2022** quản lý bằng **EF Core Migrations** (`InitialCreate`, `AddAuditLogsAndOutboxStatus`), gồm 6 bảng chính trong `TicketingDbContext`:
+Cơ sở dữ liệu sử dụng **SQL Server 2022** quản lý bằng **EF Core Migrations** (`InitialCreate`, `AddAuditLogsAndOutboxStatus`, `AddEventRichFields`), gồm 6 bảng chính trong `TicketingDbContext`:
 
 ```mermaid
 erDiagram
@@ -51,6 +51,8 @@ erDiagram
         int TotalTickets
         int AvailableTickets
         decimal Price
+        nvarchar ImageUrl
+        bit IsOpen
         rowversion RowVersion
         datetimeoffset CreatedAt
     }
@@ -183,8 +185,8 @@ stateDiagram-v2
 ## 6. Kịch bản & Bằng chứng kiểm thử
 
 ### A. Kiểm thử tự động (`dotnet test`)
-- `Ticket.Api.Tests` (**19 tests**): `GET /events`, `GET /events/{id}`, `GET /users`, `POST /bookings`, `POST /bookings/{id}/cancel` (gồm race condition 2 request hủy đồng thời), SignalR `/hubs/tickets/negotiate` + CORS credentials, `/system/overview`, `/system/audit-logs`, `POST /system/dlq/replay` (kèm HTTP 503 khi broker offline & định tuyến trực tiếp `audit.booking.events.dlq` về `audit.booking.events`), `POST /system/outbox/retry-failed`, `/health` (200 Healthy và 503 khi RabbitMQ lỗi), và `OutboxPublisherWorker` (retry/ngắt batch khi broker rớt mà không đánh dấu `IsFailed` vĩnh viễn, fanout routing).
-- `Booking.Worker.Tests` (**11 tests**): `BookingProcessor` (đủ vé, hết vé, trùng `MessageId`, race 2 luồng, **stress test 100 request đồng thời tranh 5 vé**, tạo `BookingOutcomeEvent` outbox), `DeliveryRetryHelper` (header & `Expiration` TTL), `WorkerHealthCheck`.
+- `Ticket.Api.Tests` (**26 tests**): `EventImageCatalog` (`16:9` preset & chặn URL độc hại `/\\`), `GET /events` & `GET /events/paged` (20 sự kiện mẫu, lọc đa tiêu chí theo khu vực/giá/ngày/còn vé, sắp xếp `price_desc`/`tickets_desc`, giới hạn phân trang), `GET /events/{id}`, `GET /users`, `POST /bookings` (bao gồm trả `409 Conflict` khi sự kiện đang đóng bán `IsOpen = false`), `POST /bookings/{id}/cancel` (gồm race condition 2 request hủy đồng thời và cho phép hủy khi sự kiện đóng bán), `/admin/dashboard`, `/admin/events` (`EventDetailDto`, CRUD, chặn `TotalTickets < allocated`, kiểm tra biên độ dài/giá khớp schema), `PATCH /admin/events/{id}/toggle-open`, `/admin/bookings` & `/admin/bookings/export` (CSV UTF-8 BOM chống CSV Injection), SignalR `/hubs/tickets/negotiate`, `/system/*`, `/health`, và `OutboxPublisherWorker`.
+- `Booking.Worker.Tests` (**12 tests**): `BookingProcessor` (đủ vé, hết vé, từ chối an toàn khi sự kiện `IsOpen = false`, trùng `MessageId`, race 2 luồng, **stress test 100 request đồng thời tranh 5 vé**, tạo `BookingOutcomeEvent` outbox), `DeliveryRetryHelper`, `WorkerHealthCheck`.
 - `Audit.Worker.Tests` (**5 tests**): Ghi `AuditLogs` cho `Confirmed` / `Rejected` / `Cancelled`, idempotency chống trùng `MessageId`, và `AuditRetryHelper` Delayed Retry TTL+DLX (`audit.booking.events.retry`).
 
 ### B. Kiểm thử phân tán trực tiếp trên Docker (`tests/verify-distributed-resilience.ps1`)
@@ -192,3 +194,8 @@ stateDiagram-v2
 2. **Tắt `booking-worker` -> gửi 3 đơn -> bật lại**: 3 message nằm an toàn trong queue `booking.requests`; khi worker bật lại cả 3 đơn chuyển `Confirmed` (`AvailableTickets: 10 -> 4`), không mất đơn.
 3. **Tắt `rabbitmq` -> gửi đơn qua API -> bật lại**: API vẫn trả `202 Accepted`, `OutboxMessages` lưu tạm với `PublishedAt = NULL`; khi RabbitMQ bật lại Outbox đẩy bù và đơn chuyển `Confirmed`.
 4. **Scale `booking-worker=3`**: Cả 3 worker containers ở trạng thái `healthy` và log ghi nhận chia tải message giữa 3 worker instances (`prefetch = 1`).
+
+### C. Kiểm thử UI End-to-End trực tiếp trên Edge (`bsk` / BrowserSkill)
+- **Trang chủ (`/`)**: Toàn bộ ảnh bìa `16:9` tải hoàn tất `800×450`, lọc khu vực + khoảng giá + sắp xếp + chỉ xem sự kiện còn vé & đang mở bán, phân trang 1–4, đặt vé trực tiếp trên thẻ và kiểm tra hiển thị responsive `390×844` không tràn ngang (`scrollWidth === innerWidth === 390`).
+- **Trang Quản trị (`/Admin`)**: KPI doanh thu/tỉ lệ lấp đầy, biểu đồ trạng thái & Top 5 sự kiện, thêm mới sự kiện + chọn ảnh mẫu/xem trước `16:9`, mở modal Sửa kiểm tra nạp đúng mô tả & cập nhật số lượng vé, tải CSV có UTF-8 BOM (`[239, 187, 191]`), tìm kiếm/lọc đơn.
+- **Đồng bộ SignalR 2 tab**: Từ Tab `/Admin` nhấn **Đóng bán** -> Tab `/Events/Details/{id}` tự khóa form đặt vé ngay lập tức (`Tạm đóng bán`); nhấn **Mở bán** -> Tab chi tiết tự mở lại và đặt vé thành công; sau đó xác nhận hủy vé qua modal `#etConfirmModal`.

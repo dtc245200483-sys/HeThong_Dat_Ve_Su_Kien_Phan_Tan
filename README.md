@@ -20,11 +20,11 @@ SQL Server 2022 <----------> RabbitMQ
 
 ## Cấu trúc thư mục
 
-- `src/Ticket.Shared`: Entities (`Event`, `User`, `Booking`, `OutboxMessage`, `ProcessedMessage`, `AuditLog`), DTOs, Contracts (`BookingRequestedEvent`, `BookingOutcomeEvent`), `TicketingDbContext`, EF Core Migrations, và `RabbitMqTopology` (exchanges `ticketing.exchange`, `ticketing.retry`, `ticketing.dlx`, `ticketing.events`).
-- `src/Ticket.Api`: ASP.NET Core Minimal API (`GET /events`, `GET /events/{id}`, `POST /bookings`, `GET /bookings/{id}`, `GET /users/{userId}/bookings`, `POST /bookings/{id}/cancel`), `/system/*` (overview, DLQ peek/replay, audit logs), SignalR Hub `/hubs/tickets`, `RealtimeNotificationWorker`, `OutboxPublisherWorker` (`UPDLOCK, READPAST`), và `GET /health` kiểm tra cả SQL Server & RabbitMQ.
-- `src/Booking.Worker`: Background Worker tiêu thụ `booking.requests` (`prefetchCount=1`, Manual ACK), trừ vé nguyên tử trong ExecutionStrategy Transaction, đẩy Delayed Retry qua `booking.requests.retry` (TTL+DLX) và Dead-Letter Queue (`booking.requests.dlq`), ghi `BookingOutcomeEvent` outbox.
+- `src/Ticket.Shared`: Entities (`Event` có `ImageUrl`, `IsOpen`; `User`, `Booking`, `OutboxMessage`, `ProcessedMessage`, `AuditLog`), DTOs (`EventSummaryDto`, `EventDetailDto`, `PagedEventsDto`, `UpsertEventRequest`, `AdminDashboardDto`), `EventImageCatalog`, `TicketingDbContext`, EF Core Migrations (`InitialCreate`, `AddAuditLogsAndOutboxStatus`, `AddEventRichFields`), và `RabbitMqTopology` (`ticketing.exchange`, `ticketing.retry`, `ticketing.dlx`, `ticketing.events`).
+- `src/Ticket.Api`: ASP.NET Core Minimal API (`GET /events`, `GET /events/paged`, `GET /events/{id}`, `POST /bookings`, `GET /bookings/{id}`, `GET /users/{userId}/bookings`, `POST /bookings/{id}/cancel`), `/admin/*` (dashboard KPI SQL aggregation, Event CRUD kèm retry `DbUpdateConcurrencyException`, atomic toggle `IsOpen` + SignalR `EventSaleStatusUpdated`, tra cứu & xuất CSV UTF-8 BOM), `/system/*` (overview, DLQ peek/replay, audit logs), SignalR Hub `/hubs/tickets`, `RealtimeNotificationWorker`, `OutboxPublisherWorker` (`UPDLOCK, READPAST`), và `GET /health`.
+- `src/Booking.Worker`: Background Worker tiêu thụ `booking.requests` (`prefetchCount=1`, Manual ACK), trừ vé nguyên tử (`IsOpen && AvailableTickets >= Quantity`) trong ExecutionStrategy Transaction, đẩy Delayed Retry qua `booking.requests.retry` (TTL+DLX) và Dead-Letter Queue (`booking.requests.dlq`), ghi `BookingOutcomeEvent` outbox.
 - `src/Audit.Worker`: Service thứ 2 lắng nghe `audit.booking.events` (Fanout subscriber), ghi nhật ký kiểm toán vào `AuditLogs` với chống trùng idempotent qua `ProcessedMessages`.
-- `src/Ticket.Client`: Web App Razor Pages + SignalR JS client cục bộ (`wwwroot/lib/signalr/signalr.min.js`) cập nhật số vé & trạng thái đơn theo thời gian thực và trang Giám sát (`/System`).
+- `src/Ticket.Client`: Web App Razor Pages + SignalR JS client cục bộ (`wwwroot/lib/signalr/signalr.min.js`) và bộ ảnh chụp `16:9` cục bộ (`wwwroot/images/events/*.jpg`), giao diện khám phá **20 sự kiện mẫu** (lọc theo từ khóa/danh mục/khu vực/mức giá/khoảng ngày/chỉ còn vé & đang mở bán, sắp xếp, phân trang 6/trang), trang Chi tiết, Vé của tôi, Tra cứu đơn, Giám sát (`/System`) và Quản trị (`/Admin`, mở phục vụ demo trước Nhóm 3 Identity).
 - `tests/`: Bộ kiểm thử đơn vị + stress concurrency (`Ticket.Api.Tests`, `Booking.Worker.Tests`, `Audit.Worker.Tests`) và script kiểm thử phân tán trực tiếp trên Docker (`tests/verify-distributed-resilience.ps1`).
 - `run/`: `Chay-Web.bat` và `Dung-Web.bat` để bật/tắt nhanh toàn bộ cụm Docker trên Windows.
 
@@ -44,6 +44,7 @@ SQL Server 2022 <----------> RabbitMQ
 
 3. Kiểm tra các cổng và tình trạng dịch vụ:
    - **Web Giao diện (`Ticket.Client`)**: `http://localhost:5226`
+   - **Quản trị hệ thống (`/Admin`)**: `http://localhost:5226/Admin` *(chế độ mở phục vụ demo trước khi tích hợp Identity ở Nhóm 3)*
    - **Giám sát hệ thống & DLQ Replay**: `http://localhost:5226/System`
    - **Swagger API**: `http://localhost:5000/swagger`
    - **API Health Check**: `http://localhost:5000/health`
