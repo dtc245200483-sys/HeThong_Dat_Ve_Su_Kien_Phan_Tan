@@ -460,7 +460,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const syncPreviewFromUrl = (url) => {
             const clean = (url || '').trim();
             if (imgPreview) {
-                imgPreview.src = isSafeImageUrl(clean) ? clean : '/images/events/concert-stage.jpg';
+                imgPreview.src = isSafeImageUrl(clean) ? clean : '/images/events/tg-01-beethoven.jpg';
             }
             if (presetSelect) {
                 const match = Array.from(presetSelect.options).find((opt) => opt.value === clean);
@@ -495,7 +495,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (priceInput) priceInput.value = '150000';
                 if (limitInput) limitInput.value = '4';
                 if (openSwitch) openSwitch.checked = true;
-                const defaultImg = imgUrlInput?.dataset.defaultImg || '/images/events/concert-stage.jpg';
+                const defaultImg = imgUrlInput?.dataset.defaultImg || '/images/events/tg-01-beethoven.jpg';
                 if (imgUrlInput) imgUrlInput.value = defaultImg;
                 syncPreviewFromUrl(defaultImg);
                 if (descInput) descInput.value = '';
@@ -517,7 +517,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (priceInput) priceInput.value = btn.getAttribute('data-event-price') || '0';
                 if (limitInput) limitInput.value = btn.getAttribute('data-event-limit') || '4';
                 if (openSwitch) openSwitch.checked = btn.getAttribute('data-event-open') !== 'false';
-                const evImg = btn.getAttribute('data-event-image') || '/images/events/concert-stage.jpg';
+                const evImg = btn.getAttribute('data-event-image') || '/images/events/tg-01-beethoven.jpg';
                 if (imgUrlInput) imgUrlInput.value = evImg;
                 syncPreviewFromUrl(evImg);
                 if (descInput) descInput.value = btn.getAttribute('data-event-description') || '';

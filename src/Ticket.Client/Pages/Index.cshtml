@@ -49,7 +49,7 @@
                  data-is-open="@(feat.IsOpen ? "true" : "false")">
                 <a asp-page="/Events/Details" asp-route-id="@feat.Id" class="et-featured-thumb">
                     <img src="@featImg" alt="@feat.Title" loading="eager"
-                         onerror="this.onerror=null;this.src='/images/events/concert-stage.jpg';" />
+                         onerror="this.onerror=null;this.src='/images/events/tg-01-beethoven.jpg';" />
                 </a>
                 <div class="flex-grow-1 min-w-0">
                     <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
@@ -247,7 +247,7 @@
                         <a asp-page="/Events/Details" asp-route-id="@ev.Id"
                            class="et-cover-16x9">
                             <img src="@coverUrl" alt="@ev.Title" loading="lazy"
-                                 onerror="this.onerror=null;this.src='/images/events/concert-stage.jpg';" />
+                                 onerror="this.onerror=null;this.src='/images/events/tg-01-beethoven.jpg';" />
                             <div class="et-cover-badges">
                                 <span class="et-cover-cat">@ev.Category</span>
                                 <span class="et-status-pill @stockClass" data-event-stock-badge>@stockText</span>

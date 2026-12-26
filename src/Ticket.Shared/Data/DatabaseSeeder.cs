@@ -86,6 +86,20 @@ public static class DatabaseSeeder
             await db.Users.AddRangeAsync(users, cancellationToken);
         }
 
+        var legacyStockImages = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "/images/events/tech-summit.jpg",
+            "/images/events/acoustic-night.jpg",
+            "/images/events/workshop-dev.jpg",
+            "/images/events/concert-stage.jpg",
+            "/images/events/ai-robotics.jpg",
+            "/images/events/jazz-lounge.jpg",
+            "/images/events/startup-pitch.jpg",
+            "/images/events/indie-fest.jpg",
+            "/images/events/gamedev-expo.jpg",
+            "/images/events/city-marathon.jpg"
+        };
+
         var sampleEvents = BuildSampleEvents();
         var existingById = await db.Events.ToDictionaryAsync(e => e.Id, cancellationToken);
 
@@ -95,18 +109,15 @@ public static class DatabaseSeeder
             {
                 await db.Events.AddAsync(sample, cancellationToken);
             }
-            else
+            else if (string.IsNullOrWhiteSpace(existing.ImageUrl) || legacyStockImages.Contains(existing.ImageUrl))
             {
-                if (string.IsNullOrWhiteSpace(existing.ImageUrl))
-                {
-                    existing.ImageUrl = sample.ImageUrl;
-                }
-
-                if (existing.Id == Guid.Parse("22222222-2222-2222-2222-222222222203")
-                    && existing.Venue == "Hội trường A1 - ĐH CNTT & TT")
-                {
-                    existing.Venue = sample.Venue;
-                }
+                existing.Title = sample.Title;
+                existing.Venue = sample.Venue;
+                existing.EventDate = sample.EventDate;
+                existing.Category = sample.Category;
+                existing.Description = sample.Description;
+                existing.Price = sample.Price;
+                existing.ImageUrl = sample.ImageUrl;
             }
         }
 
@@ -233,288 +244,288 @@ public static class DatabaseSeeder
 
     private static List<Event> BuildSampleEvents()
     {
-        var baseDate = new DateTimeOffset(2027, 1, 15, 19, 0, 0, TimeSpan.FromHours(7));
+        var vnOffset = TimeSpan.FromHours(7);
 
         return
         [
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222201"),
-                Title = "Vietnam Cloud & Distributed Systems Summit",
-                Venue = "Trung tâm Hội nghị Quốc gia, Hà Nội",
-                EventDate = baseDate,
-                Category = "Hội thảo công nghệ",
-                Description = "Hội thảo chuyên sâu về hệ thống phân tán, RabbitMQ, Microservices và Cloud Native.",
+                Title = "Hòa nhạc Your Beethoven - Pianist Nguyễn Đức Anh",
+                Venue = "Phòng Hòa nhạc Nhỏ - Học viện Âm nhạc Quốc gia Việt Nam, Hà Nội",
+                EventDate = new DateTimeOffset(2027, 1, 22, 20, 0, 0, vnOffset),
+                Category = "Âm nhạc",
+                Description = "Đêm hòa nhạc The Beloved Sonatas tưởng niệm 200 năm ngày mất Ludwig van Beethoven cùng nghệ sĩ piano Nguyễn Đức Anh.",
                 TotalTickets = 50,
                 AvailableTickets = 50,
-                Price = 250000,
-                ImageUrl = "/images/events/tech-summit.jpg",
+                Price = 300000,
+                ImageUrl = "/images/events/tg-01-beethoven.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222202"),
-                Title = "Đêm nhạc Acoustic Mùa Đông",
-                Venue = "Nhà hát Lớn Thái Nguyên",
-                EventDate = baseDate.AddDays(5),
+                Title = "Đêm nhạc Phú Quang: Điều Giản Dị",
+                Venue = "Cung Văn hóa Lao động Hữu nghị Việt - Xô, Hà Nội",
+                EventDate = new DateTimeOffset(2027, 3, 27, 20, 0, 0, vnOffset),
                 Category = "Âm nhạc",
-                Description = "Đêm nhạc mộc kết hợp giao lưu ban nhạc sinh viên giữa không gian ấm áp.",
+                Description = "Đêm nhạc Phú Quang với sự tham gia của Ngọc Anh, Quang Hà, Tuấn Hiệp, Hoàng Quyên và Mai Diệu Ly.",
                 TotalTickets = 20,
                 AvailableTickets = 20,
-                Price = 150000,
-                ImageUrl = "/images/events/acoustic-night.jpg",
+                Price = 500000,
+                ImageUrl = "/images/events/tg-02-phu-quang.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222203"),
-                Title = "Workshop .NET 10 & Kiến trúc Hướng Sự Kiện",
-                Venue = "Hội trường A1 - ĐH CNTT & TT, Thái Nguyên",
-                EventDate = baseDate.AddDays(10),
-                Category = "Workshop",
-                Description = "Thực hành xây dựng Minimal API và Worker Service với .NET 10 và RabbitMQ.",
+                Title = "Liveshow Ra Mắt Nhóm Nhạc SOLPA - Thanh Âm Yêu Thương",
+                Venue = "Quảng trường Grande - Vinhomes Ocean Park 3, Hưng Yên",
+                EventDate = new DateTimeOffset(2027, 1, 27, 19, 30, 0, vnOffset),
+                Category = "Concert",
+                Description = "Đêm nhạc ra mắt miễn phí vé mời của nhóm nhạc SOLPA tại Quảng trường Grande - Ocean City.",
                 TotalTickets = 15,
                 AvailableTickets = 15,
                 Price = 0,
-                ImageUrl = "/images/events/workshop-dev.jpg",
+                ImageUrl = "/images/events/tg-03-solpa-live.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222204"),
-                Title = "Live Concert: Đêm Ánh Sáng (Vé cuối)",
-                Venue = "Sân vận động Mỹ Đình, Hà Nội",
-                EventDate = baseDate.AddDays(15),
+                Title = "Lululola Show Đà Lạt: Văn Mai Hương (Vé cuối)",
+                Venue = "Đồi Cà Ri Dê - Sân khấu Lululola, Đà Lạt",
+                EventDate = new DateTimeOffset(2027, 1, 16, 17, 0, 0, vnOffset),
                 Category = "Concert",
-                Description = "Sự kiện âm nhạc quy mô lớn — chỉ còn đúng 1 vé cuối cùng để kiểm tra tranh chấp đặt vé.",
+                Description = "Liveshow Văn Mai Hương cùng Khánh An Band giữa hoàng hôn Đà Lạt — chỉ còn đúng 1 vé cuối cùng.",
                 TotalTickets = 100,
                 AvailableTickets = 1,
-                Price = 500000,
-                ImageUrl = "/images/events/concert-stage.jpg",
+                Price = 520000,
+                ImageUrl = "/images/events/tg-04-van-mai-huong.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222205"),
-                Title = "Tech Expo AI & Robotics (Đã hết vé)",
-                Venue = "SECC Quận 7, TP.HCM",
-                EventDate = baseDate.AddDays(20),
+                Title = "Triển lãm Tương tác Đa giác quan Van Gogh Timeless (Đã hết vé)",
+                Venue = "Tầng 1 UDIC Westlake Building - Phú Thượng, Hà Nội",
+                EventDate = new DateTimeOffset(2027, 2, 10, 9, 0, 0, vnOffset),
                 Category = "Triển lãm",
-                Description = "Triển lãm công nghệ AI & Robotics đã bán hết vé để kiểm tra kịch bản từ chối.",
+                Description = "Triển lãm nghệ thuật đa giác quan Van Gogh Timeless tại Hà Nội — suất vé hiện đã bán hết.",
                 TotalTickets = 30,
                 AvailableTickets = 0,
-                Price = 120000,
-                ImageUrl = "/images/events/ai-robotics.jpg",
+                Price = 180000,
+                ImageUrl = "/images/events/tg-05-van-gogh-hanoi.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222206"),
-                Title = "Saigon Jazz Lounge Night",
-                Venue = "Nhà hát Thành phố, TP.HCM",
-                EventDate = baseDate.AddDays(24),
+                Title = "Lululola Show Đà Lạt: Anh Tú & LyLy",
+                Venue = "Đồi Cà Ri Dê - Sân khấu Lululola, Đà Lạt",
+                EventDate = new DateTimeOffset(2027, 1, 2, 17, 0, 0, vnOffset),
                 Category = "Âm nhạc",
-                Description = "Hòa tấu Jazz & Saxophone cổ điển cùng các nghệ sĩ khách mời quốc tế.",
-                TotalTickets = 60,
-                AvailableTickets = 60,
-                Price = 380000,
-                ImageUrl = "/images/events/jazz-lounge.jpg",
+                Description = "Đêm nhạc acoustic hoàng hôn cùng Anh Tú, LyLy, C&M Band và nhóm bè Cadilac tại Đà Lạt.",
+                TotalTickets = 80,
+                AvailableTickets = 80,
+                Price = 590000,
+                ImageUrl = "/images/events/tg-06-anh-tu-lyly.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222207"),
-                Title = "Startup Demo Day & AI Pitch 2027",
-                Venue = "Trung tâm Đổi mới sáng tạo, Hà Nội",
-                EventDate = baseDate.AddDays(28),
-                Category = "Hội thảo công nghệ",
-                Description = "12 startup công nghệ gọi vốn trực tiếp trước các quỹ đầu tư trong nước.",
-                TotalTickets = 80,
-                AvailableTickets = 80,
-                Price = 0,
-                ImageUrl = "/images/events/startup-pitch.jpg",
+                Title = "Live Concert Lửa Tuổi 20 - 30 Năm Một Chặng Đường",
+                Venue = "Trung tâm Hội nghị Quốc gia, Hà Nội",
+                EventDate = new DateTimeOffset(2027, 1, 17, 20, 0, 0, vnOffset),
+                Category = "Concert",
+                Description = "Đêm nhạc hội tụ Trọng Tấn, Đăng Dương, Việt Hoàn, Anh Thơ và Lan Anh kỷ niệm 30 năm ca hát.",
+                TotalTickets = 120,
+                AvailableTickets = 120,
+                Price = 450000,
+                ImageUrl = "/images/events/tg-07-lua-tuoi-20.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222208"),
-                Title = "Đà Nẵng Sunset Indie Fest",
-                Venue = "Công viên Biển Đông, Đà Nẵng",
-                EventDate = baseDate.AddDays(32),
-                Category = "Concert",
-                Description = "Đại nhạc hội ngoài trời bên bờ biển với 6 ban nhạc Indie Việt Nam.",
-                TotalTickets = 200,
-                AvailableTickets = 200,
-                Price = 320000,
-                ImageUrl = "/images/events/indie-fest.jpg",
+                Title = "Chillpark Tam Đảo: Đạt G - Ngày Mai Em Đi Mất",
+                Venue = "DMB Coffee Tổ Dân Phố 1, Tam Đảo, Phú Thọ",
+                EventDate = new DateTimeOffset(2027, 1, 2, 19, 30, 0, vnOffset),
+                Category = "Âm nhạc",
+                Description = "Đêm nhạc ngoài trời giữa mây núi Tam Đảo cùng Đạt G với chuỗi bản hit quen thuộc.",
+                TotalTickets = 150,
+                AvailableTickets = 150,
+                Price = 650000,
+                ImageUrl = "/images/events/tg-08-dat-g-tam-dao.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222209"),
-                Title = "Vietnam GameDev & Esports Expo",
-                Venue = "Cung Thể thao Tiên Sơn, Đà Nẵng",
-                EventDate = baseDate.AddDays(36),
-                Category = "Triển lãm",
-                Description = "Trải nghiệm trực tiếp hàng loạt tựa game Indie và giải đấu Esports sinh viên.",
-                TotalTickets = 150,
-                AvailableTickets = 150,
-                Price = 180000,
-                ImageUrl = "/images/events/gamedev-expo.jpg",
+                Title = "The Heritage Show Đà Nẵng - Di Sản Văn Hóa Miền Trung",
+                Venue = "Nhà hát An Hải - 02 Vũ Văn Dũng, Đà Nẵng",
+                EventDate = new DateTimeOffset(2027, 2, 14, 19, 30, 0, vnOffset),
+                Category = "Văn hóa nghệ thuật",
+                Description = "Chương trình nghệ thuật tái hiện di sản văn hóa, âm nhạc và trang phục truyền thống miền Trung.",
+                TotalTickets = 180,
+                AvailableTickets = 180,
+                Price = 400000,
+                ImageUrl = "/images/events/tg-09-heritage-danang.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222210"),
-                Title = "Thái Nguyên Half Marathon 2027",
-                Venue = "Quảng trường Võ Nguyên Giáp, Thái Nguyên",
-                EventDate = baseDate.AddDays(40),
-                Category = "Thể thao",
-                Description = "Giải chạy cộng đồng cự ly 5km, 10km và 21km quanh trung tâm thành phố.",
+                Title = "Show Thực Cảnh Ký Ức Hội An - Hoi An Memories Show",
+                Venue = "Đảo Ký Ức Hội An, Quảng Nam",
+                EventDate = new DateTimeOffset(2027, 2, 20, 20, 0, 0, vnOffset),
+                Category = "Văn hóa nghệ thuật",
+                Description = "Sân khấu thực cảnh ngoài trời quy mô hàng trăm diễn viên tái hiện 400 năm phố cổ Hội An.",
                 TotalTickets = 300,
                 AvailableTickets = 300,
-                Price = 220000,
-                ImageUrl = "/images/events/city-marathon.jpg",
+                Price = 300000,
+                ImageUrl = "/images/events/tg-10-ky-uc-hoi-an.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222211"),
-                Title = "Workshop Kubernetes & Observability Thực Chiến",
-                Venue = "Toà nhà Viettel, Hà Nội",
-                EventDate = baseDate.AddDays(45),
+                Title = "Workshop Terrarium - Tự Tay Tạo Khu Vườn Của Riêng Mình",
+                Venue = "9X Garden - 479/38 Phan Văn Trị - Gò Vấp, TP.HCM",
+                EventDate = new DateTimeOffset(2027, 2, 27, 9, 30, 0, vnOffset),
                 Category = "Workshop",
-                Description = "Thiết lập Prometheus, OpenTelemetry, Serilog và xử lý sự cố container thật.",
+                Description = "Trải nghiệm thiết kế hệ sinh thái tiểu cảnh thủy tinh cuối tuần cùng hướng dẫn viên tại 9X Garden.",
                 TotalTickets = 40,
                 AvailableTickets = 40,
-                Price = 350000,
-                ImageUrl = "/images/events/workshop-dev.jpg",
+                Price = 400000,
+                ImageUrl = "/images/events/tg-11-workshop-terrarium.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222212"),
-                Title = "Saigon Cloud Native Security Summit",
-                Venue = "Gem Center Quận 1, TP.HCM",
-                EventDate = baseDate.AddDays(49),
-                Category = "Hội thảo công nghệ",
-                Description = "Bảo mật API Gateway, Zero Trust và phân quyền OAuth2/OIDC quy mô lớn.",
-                TotalTickets = 120,
-                AvailableTickets = 120,
-                Price = 650000,
-                ImageUrl = "/images/events/tech-summit.jpg",
+                Title = "Show Thực Cảnh Tinh Hoa Bắc Bộ (Quốc Oai)",
+                Venue = "Sân khấu Tuần Châu Quốc Oai, Hà Nội",
+                EventDate = new DateTimeOffset(2027, 3, 6, 19, 30, 0, vnOffset),
+                Category = "Văn hóa nghệ thuật",
+                Description = "Vở diễn thực cảnh trên mặt hồ dưới chân núi Thầy tôn vinh văn hóa dân gian vùng đồng bằng Bắc Bộ.",
+                TotalTickets = 220,
+                AvailableTickets = 220,
+                Price = 350000,
+                ImageUrl = "/images/events/tg-12-tinh-hoa-bac-bo.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222213"),
-                Title = "Đêm Nhạc Giao Hưởng Ánh Nến",
-                Venue = "Nhà hát Lớn Hà Nội, Hà Nội",
-                EventDate = baseDate.AddDays(54),
-                Category = "Âm nhạc",
-                Description = "Hòa nhạc thính phòng đương đại với dàn nhạc dây và piano cổ điển.",
+                Title = "À Ố Show - Nhà hát Thành phố Sài Gòn",
+                Venue = "Nhà hát Thành phố Quận 1, TP.HCM",
+                EventDate = new DateTimeOffset(2027, 3, 12, 18, 0, 0, vnOffset),
+                Category = "Văn hóa nghệ thuật",
+                Description = "Nghệ thuật xiếc tre đương đại kết hợp 17 nhạc cụ dân tộc kể chuyện làng quê và đô thị Nam Bộ.",
                 TotalTickets = 90,
                 AvailableTickets = 90,
-                Price = 750000,
-                ImageUrl = "/images/events/jazz-lounge.jpg",
+                Price = 800000,
+                ImageUrl = "/images/events/tg-13-a-o-show.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222214"),
-                Title = "ICTU Coding Bootcamp: RabbitMQ & CQRS",
-                Venue = "Giảng đường C1 - ĐH CNTT & TT, Thái Nguyên",
-                EventDate = baseDate.AddDays(58),
+                Title = "Workshop Nến Thơm & Sáp Thơm | The Chill Aroma",
+                Venue = "Studio The Chill Aroma - Đống Đa, Hà Nội",
+                EventDate = new DateTimeOffset(2027, 3, 14, 14, 0, 0, vnOffset),
                 Category = "Workshop",
-                Description = "Buổi chia sẻ miễn phí dành cho sinh viên CNTT về Outbox và Saga Pattern.",
+                Description = "Tự pha chế tinh dầu, đổ nến thơm thủ công và trang trí sáp thơm theo phong cách riêng.",
                 TotalTickets = 60,
                 AvailableTickets = 60,
-                Price = 0,
-                ImageUrl = "/images/events/workshop-dev.jpg",
+                Price = 99000,
+                ImageUrl = "/images/events/tg-14-workshop-nenthom.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222215"),
-                Title = "Triển Lãm Tự Động Hóa & Robot Công Nghiệp",
-                Venue = "ICE Cung Văn hóa Hữu nghị, Hà Nội",
-                EventDate = baseDate.AddDays(63),
+                Title = "Triển lãm Nghệ thuật Công nghệ Metashow",
+                Venue = "Lầu 4 - 10 Mai Chí Thọ - P. An Khánh, TP.HCM",
+                EventDate = new DateTimeOffset(2027, 3, 20, 10, 0, 0, vnOffset),
                 Category = "Triển lãm",
-                Description = "Trưng bày dây chuyền robot tự hành AMR và cảm biến thị giác máy tính.",
+                Description = "Không gian trình diễn ánh sáng nghệ thuật kết hợp trải nghiệm kính thực tế ảo MR đầu tiên tại Việt Nam.",
                 TotalTickets = 180,
                 AvailableTickets = 180,
-                Price = 90000,
-                ImageUrl = "/images/events/ai-robotics.jpg",
+                Price = 150000,
+                ImageUrl = "/images/events/tg-15-metashow-hcm.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222216"),
-                Title = "Đêm Nhạc Sinh Viên Thanh Xuân Rực Rỡ",
-                Venue = "Sân vận động Bách Khoa, Hà Nội",
-                EventDate = baseDate.AddDays(68),
+                Title = "Liveshow Tết Vạn Lộc 2027 - Đêm Huyền Thoại",
+                Venue = "Cung Văn hóa Hữu nghị Việt - Xô, Hà Nội",
+                EventDate = new DateTimeOffset(2027, 1, 29, 19, 30, 0, vnOffset),
                 Category = "Concert",
-                Description = "Đêm gala âm nhạc ngoài trời chào mừng sinh viên và các câu lạc bộ nghệ thuật.",
+                Description = "Đại nhạc hội Tết Vạn Lộc kỷ niệm 22 năm quy tụ dàn danh ca, nghệ sĩ hài và sân khấu hoành tráng.",
                 TotalTickets = 250,
                 AvailableTickets = 250,
-                Price = 120000,
-                ImageUrl = "/images/events/concert-stage.jpg",
+                Price = 1000000,
+                ImageUrl = "/images/events/tg-16-tet-van-loc.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222217"),
-                Title = "Hàn River Night Run 2027",
-                Venue = "Cầu Rồng, Đà Nẵng",
-                EventDate = baseDate.AddDays(72),
+                Title = "Trải nghiệm Bắn cung Thể thao AFC Hà Nội",
+                Venue = "CLB Bắn cung AFC - Long Biên, Hà Nội",
+                EventDate = new DateTimeOffset(2027, 4, 2, 9, 0, 0, vnOffset),
                 Category = "Thể thao",
-                Description = "Đường chạy đêm xuyên qua các cây cầu biểu tượng của thành phố Đà Nẵng.",
-                TotalTickets = 220,
-                AvailableTickets = 220,
-                Price = 280000,
-                ImageUrl = "/images/events/city-marathon.jpg",
+                Description = "Gói trải nghiệm bắn cung thể thao ngoài trời kèm thiết bị chuẩn và huấn luyện viên hướng dẫn 1-1.",
+                TotalTickets = 120,
+                AvailableTickets = 120,
+                Price = 120000,
+                ImageUrl = "/images/events/tg-17-ban-cung-hanoi.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222218"),
-                Title = "Product Design & UX Research Forum",
-                Venue = "Dreamplex Quận 3, TP.HCM",
-                EventDate = baseDate.AddDays(77),
-                Category = "Hội thảo công nghệ",
-                Description = "Trao đổi phương pháp thiết kế hệ thống UI nhất quán và đo lường trải nghiệm.",
+                Title = "CHÀO Show Sài Gòn: Giang Sơn Cẩm Tú",
+                Venue = "06 Nguyễn Siêu - P. Bến Nghé - Q.1, TP.HCM",
+                EventDate = new DateTimeOffset(2027, 4, 8, 18, 30, 0, vnOffset),
+                Category = "Văn hóa nghệ thuật",
+                Description = "Trải nghiệm 5 giác quan cùng 30 nhạc cụ dân tộc Việt Nam và thực đơn 9 món ngon đặc trưng ba miền.",
                 TotalTickets = 70,
                 AvailableTickets = 70,
-                Price = 190000,
-                ImageUrl = "/images/events/startup-pitch.jpg",
+                Price = 1300000,
+                ImageUrl = "/images/events/tg-18-chao-show.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222219"),
-                Title = "Lễ Hội Âm Nhạc Sóng Xanh",
-                Venue = "Phố đi bộ Nguyễn Huệ, TP.HCM",
-                EventDate = baseDate.AddDays(82),
-                Category = "Concert",
-                Description = "Không gian âm nhạc trẻ trung kết hợp nghệ thuật ánh sáng tương tác ngoài trời.",
-                TotalTickets = 300,
-                AvailableTickets = 300,
-                Price = 550000,
-                ImageUrl = "/images/events/indie-fest.jpg",
+                Title = "Chillpark Tam Đảo: Tăng Phúc - Đừng Chờ Anh Nữa",
+                Venue = "DMB Coffee Tổ Dân Phố 1, Tam Đảo, Phú Thọ",
+                EventDate = new DateTimeOffset(2027, 1, 1, 19, 30, 0, vnOffset),
+                Category = "Âm nhạc",
+                Description = "Liveshow đầu năm tại Tam Đảo của Tăng Phúc cùng khách mời Trung Quang và Bình Văn Band.",
+                TotalTickets = 160,
+                AvailableTickets = 160,
+                Price = 750000,
+                ImageUrl = "/images/events/tg-19-tang-phuc-tamdao.jpg",
                 IsOpen = true
             },
             new()
             {
                 Id = Guid.Parse("22222222-2222-2222-2222-222222222220"),
-                Title = "Ngày Hội Game Indie & Đồ Họa 3D",
-                Venue = "Nhà thi đấu Tân Bình, TP.HCM",
-                EventDate = baseDate.AddDays(88),
+                Title = "Tour Đêm Văn Miếu - Tinh Hoa Đạo Học",
+                Venue = "Di tích Văn Miếu - Quốc Tử Giám, Hà Nội",
+                EventDate = new DateTimeOffset(2027, 4, 15, 19, 45, 0, vnOffset),
                 Category = "Triển lãm",
-                Description = "Giao lưu với các studio game độc lập và trải nghiệm công nghệ dựng hình thực tế ảo.",
+                Description = "Hành trình ánh sáng nghệ thuật và trình chiếu 3D Mapping tại khu Thái Học, Văn Miếu - Quốc Tử Giám.",
                 TotalTickets = 160,
                 AvailableTickets = 160,
-                Price = 140000,
-                ImageUrl = "/images/events/gamedev-expo.jpg",
+                Price = 199000,
+                ImageUrl = "/images/events/tg-20-van-mieu-night.jpg",
                 IsOpen = true
             }
         ];

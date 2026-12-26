@@ -9,7 +9,7 @@
 
     var dash = Model.Dashboard;
     var defaultEventDateStr = DateTime.Today.AddDays(30).AddHours(19).ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture);
-    var firstPresetUrl = IndexModel.ImagePresets.Count > 0 ? IndexModel.ImagePresets[0].Url : "/images/events/concert-stage.jpg";
+    var firstPresetUrl = IndexModel.ImagePresets.Count > 0 ? IndexModel.ImagePresets[0].Url : "/images/events/tg-01-beethoven.jpg";
 }
 
 <section class="et-page-header">
@@ -206,7 +206,7 @@
                             <tr>
                                 <td>
                                     <img src="@imgUrl" alt="@ev.Title" class="et-admin-thumb" loading="lazy"
-                                         onerror="this.onerror=null;this.src='/images/events/concert-stage.jpg';" />
+                                         onerror="this.onerror=null;this.src='/images/events/tg-01-beethoven.jpg';" />
                                 </td>
                                 <td>
                                     <div class="fw-semibold">@ev.Title</div>
@@ -582,7 +582,7 @@
                         </div>
 
                         <div class="col-md-6">
-                            <label class="form-label fw-semibold" for="adminImagePresetSelect">Chọn ảnh bìa mẫu (16:9)</label>
+                            <label class="form-label fw-semibold" for="adminImagePresetSelect">Chọn poster sự kiện mẫu (2:1)</label>
                             <select id="adminImagePresetSelect" class="form-select">
                                 @foreach (var preset in IndexModel.ImagePresets)
                                 {
@@ -595,17 +595,17 @@
                             <label class="form-label fw-semibold" for="adminImageUrlInput">Đường dẫn ảnh (URL nội bộ hoặc HTTPS)</label>
                             <input id="adminImageUrlInput" name="EventForm.ImageUrl" class="form-control" maxlength="500"
                                    value="@firstPresetUrl" data-default-img="@firstPresetUrl"
-                                   placeholder="/images/events/concert-stage.jpg hoặc https://..." />
+                                   placeholder="/images/events/tg-01-beethoven.jpg hoặc https://..." />
                         </div>
 
                         <div class="col-12">
                             <div class="d-flex flex-column flex-sm-row gap-3 align-items-sm-center">
                                 <div class="et-admin-preview-box flex-shrink-0">
-                                    <img id="adminImagePreview" src="@firstPresetUrl" alt="Xem trước ảnh bìa 16:9"
-                                         onerror="this.onerror=null;this.src='/images/events/concert-stage.jpg';" />
+                                    <img id="adminImagePreview" src="@firstPresetUrl" alt="Xem trước poster sự kiện 2:1"
+                                         onerror="this.onerror=null;this.src='/images/events/tg-01-beethoven.jpg';" />
                                 </div>
                                 <div class="small text-muted">
-                                    Ảnh bìa hiển thị tỉ lệ chuẩn <strong>16:9</strong> trên thẻ sự kiện và trang chi tiết. Bạn có thể chọn 1 trong 10 ảnh thật đóng gói sẵn hoặc dán liên kết <code>https://</code> bên ngoài.
+                                    Ảnh poster hiển thị tỉ lệ chuẩn <strong>2:1</strong> (610×305) trên thẻ sự kiện và trang chi tiết. Bạn có thể chọn 1 trong 20 poster TicketGo đóng gói sẵn hoặc dán liên kết <code>https://</code> bên ngoài.
                                 </div>
                             </div>
                         </div>

@@ -103,12 +103,13 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
         Assert.NotNull(events);
         var seeded = events.Where(e => e.Id.ToString().StartsWith("22222222-", StringComparison.OrdinalIgnoreCase)).ToList();
         Assert.Equal(20, seeded.Count);
-        Assert.All(seeded, e => Assert.StartsWith("/images/events/", e.ImageUrl));
+        Assert.All(seeded, e => Assert.StartsWith("/images/events/tg-", e.ImageUrl));
+        Assert.Equal(20, seeded.Select(e => e.ImageUrl).Distinct(StringComparer.OrdinalIgnoreCase).Count());
 
-        var filtered = await _client.GetFromJsonAsync<List<EventSummaryDto>>("/events?search=Acoustic");
+        var filtered = await _client.GetFromJsonAsync<List<EventSummaryDto>>("/events?search=Ph%C3%BA%20Quang");
         Assert.NotNull(filtered);
         Assert.Single(filtered);
-        Assert.Equal("Đêm nhạc Acoustic Mùa Đông", filtered[0].Title);
+        Assert.Equal("Đêm nhạc Phú Quang: Điều Giản Dị", filtered[0].Title);
     }
 
     [Fact]
@@ -643,7 +644,7 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
             "Mô tả chi tiết test CRUD",
             10,
             120000m,
-            "/images/events/concert-stage.jpg",
+            "/images/events/tg-01-beethoven.jpg",
             true);
 
         var createRes = await adminClient.PostAsJsonAsync("/admin/events", createReq);
@@ -652,7 +653,7 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
         Assert.NotNull(created);
         try
         {
-            Assert.Equal("/images/events/concert-stage.jpg", created.ImageUrl);
+            Assert.Equal("/images/events/tg-01-beethoven.jpg", created.ImageUrl);
             Assert.True(created.IsOpen);
             Assert.Equal(10, created.AvailableTickets);
 
@@ -729,7 +730,7 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
             "Valid desc",
             10,
             100000m,
-            "/images/events/concert-stage.jpg",
+            "/images/events/tg-01-beethoven.jpg",
             true);
 
         var longVenue = new string('A', 201);
@@ -1360,18 +1361,18 @@ public class OutboxPublisherWorkerTests
     [Fact]
     public void EventImageCatalog_ProvidesValidLocalPresetsAndCategoryFallbacks()
     {
-        Assert.Equal(10, Ticket.Shared.Messaging.EventImageCatalog.DefaultPresets.Count);
+        Assert.Equal(20, Ticket.Shared.Messaging.EventImageCatalog.DefaultPresets.Count);
         Assert.All(Ticket.Shared.Messaging.EventImageCatalog.DefaultPresets, p =>
-            Assert.StartsWith("/images/events/", p.Url));
+            Assert.StartsWith("/images/events/tg-", p.Url));
 
         Assert.Equal(
-            "/images/events/concert-stage.jpg",
+            "/images/events/tg-07-lua-tuoi-20.jpg",
             Ticket.Shared.Messaging.EventImageCatalog.ResolveFallbackUrl(null, "Concert"));
         Assert.Equal(
             "/images/events/custom.jpg",
             Ticket.Shared.Messaging.EventImageCatalog.ResolveFallbackUrl("  /images/events/custom.jpg  ", "Concert"));
         Assert.Equal(
-            "/images/events/tech-summit.jpg",
-            Ticket.Shared.Messaging.EventImageCatalog.ResolveFallbackUrl("javascript:alert(1)", "Hội thảo công nghệ"));
+            "/images/events/tg-10-ky-uc-hoi-an.jpg",
+            Ticket.Shared.Messaging.EventImageCatalog.ResolveFallbackUrl("javascript:alert(1)", "Văn hóa nghệ thuật"));
     }
 }
