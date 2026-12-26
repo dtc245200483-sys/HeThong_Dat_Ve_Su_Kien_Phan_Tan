@@ -114,29 +114,75 @@ document.addEventListener('DOMContentLoaded', () => {
         if (labelEl) labelEl.textContent = text;
     };
 
-    const getStockPresentation = (available, total, isDetailsPage) => {
+    const getEventPresentation = (available, total, isOpen, isDetailsPage) => {
+        const isClosed = isOpen === false;
         const isSoldOut = available <= 0;
-        const isLowStock = available > 0 && available <= 3;
+        const isLowStock = !isClosed && available > 0 && available <= 3;
         const ratio = total > 0 ? Math.round((available * 100) / total) : 0;
-        const stockClass = isSoldOut ? 'et-status-rejected' : isLowStock ? 'et-status-pending' : 'et-status-confirmed';
-        const barColor = isSoldOut ? '#dc2626' : isLowStock ? '#d97706' : '#16a34a';
-        const stockText = isSoldOut
-            ? 'Đã hết vé'
-            : isLowStock
-                ? (isDetailsPage ? `Chỉ còn ${available} vé cuối` : `Chỉ còn ${available} vé`)
-                : (isDetailsPage ? `Còn ${available} / ${total} vé` : `Còn ${available}/${total} vé`);
-        return { isSoldOut, ratio, stockClass, barColor, stockText };
+        const stockClass = isClosed
+            ? 'et-status-cancelled'
+            : isSoldOut
+                ? 'et-status-rejected'
+                : isLowStock
+                    ? 'et-status-pending'
+                    : 'et-status-confirmed';
+        const barColor = isClosed ? '#64748b' : isSoldOut ? '#dc2626' : isLowStock ? '#d97706' : '#16a34a';
+        const stockText = isClosed
+            ? 'Tạm đóng bán'
+            : isSoldOut
+                ? 'Đã hết vé'
+                : isLowStock
+                    ? (isDetailsPage ? `Chỉ còn ${available} vé cuối` : `Chỉ còn ${available} vé`)
+                    : (isDetailsPage ? `Còn ${available} / ${total} vé` : `Còn ${available}/${total} vé`);
+        return { isClosed, isSoldOut, ratio, stockClass, barColor, stockText };
     };
 
-    const applyInventoryUpdate = (eventId, availableTickets, totalTickets) => {
+    const adjustHeroCounters = (openDelta, availDelta) => {
+        if (openDelta !== 0) {
+            const heroOpen = document.getElementById('heroOpenEventsStat');
+            if (heroOpen) {
+                const parts = heroOpen.textContent.split('/').map((s) => Number(s.trim()));
+                if (parts.length === 2 && !Number.isNaN(parts[0]) && !Number.isNaN(parts[1])) {
+                    const nextOpen = Math.max(0, Math.min(parts[1], parts[0] + openDelta));
+                    heroOpen.textContent = `${nextOpen} / ${parts[1]}`;
+                }
+            }
+        }
+        if (availDelta !== 0) {
+            const heroTotal = document.getElementById('heroTotalTicketsStat');
+            if (heroTotal) {
+                const current = Number(heroTotal.textContent.replace(/[^\d-]/g, '') || '0');
+                if (!Number.isNaN(current)) {
+                    heroTotal.textContent = String(Math.max(0, current + availDelta));
+                }
+            }
+        }
+    };
+
+    const syncEventVisuals = (eventId, availableOverride, totalOverride, isOpenOverride) => {
         const normalizedId = String(eventId || '').toLowerCase();
 
         document.querySelectorAll('[data-event-card]').forEach((card) => {
             if ((card.getAttribute('data-event-card') || '').toLowerCase() !== normalizedId) return;
 
-            const ui = getStockPresentation(availableTickets, totalTickets, false);
+            const prevAvail = Number(card.getAttribute('data-available-tickets') || '0');
+            const prevTotal = Number(card.getAttribute('data-total-tickets') || '0');
+            const prevOpen = card.getAttribute('data-is-open') !== 'false';
+
+            const availableTickets = typeof availableOverride === 'number' ? availableOverride : prevAvail;
+            const totalTickets = typeof totalOverride === 'number' ? totalOverride : prevTotal;
+            const isOpen = typeof isOpenOverride === 'boolean' ? isOpenOverride : prevOpen;
+
+            const openDelta = (isOpen && availableTickets > 0 ? 1 : 0) - (prevOpen && prevAvail > 0 ? 1 : 0);
+            const availDelta = (isOpen ? availableTickets : 0) - (prevOpen ? prevAvail : 0);
+            adjustHeroCounters(openDelta, availDelta);
+
+            const ui = getEventPresentation(availableTickets, totalTickets, isOpen, false);
             card.setAttribute('data-available-tickets', String(availableTickets));
+            card.setAttribute('data-total-tickets', String(totalTickets));
+            card.setAttribute('data-is-open', isOpen ? 'true' : 'false');
             card.classList.toggle('is-soldout', ui.isSoldOut);
+            card.classList.toggle('is-closed', ui.isClosed);
 
             const badge = card.querySelector('[data-event-stock-badge]');
             if (badge) {
@@ -153,12 +199,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 progressBar.style.backgroundColor = ui.barColor;
             }
 
+            const closedBox = card.querySelector('[data-event-closed]');
             const soldOutBox = card.querySelector('[data-event-soldout]');
             const bookForm = card.querySelector('[data-event-book-form]');
-            if (soldOutBox && bookForm) {
-                soldOutBox.classList.toggle('d-none', !ui.isSoldOut);
-                bookForm.classList.toggle('d-none', ui.isSoldOut);
-            }
+            if (closedBox) closedBox.classList.toggle('d-none', !ui.isClosed);
+            if (soldOutBox) soldOutBox.classList.toggle('d-none', ui.isClosed || !ui.isSoldOut);
+            if (bookForm) bookForm.classList.toggle('d-none', ui.isClosed || ui.isSoldOut);
 
             const cardQty = card.querySelector('[data-event-qty-input]');
             if (cardQty) {
@@ -170,26 +216,22 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
 
-        // Recompute hero summary stats across visible cards on Index
-        const cards = document.querySelectorAll('[data-event-card]');
-        if (cards.length > 0) {
-            let openCount = 0;
-            let totalAvail = 0;
-            cards.forEach((c) => {
-                const avail = Number(c.getAttribute('data-available-tickets') || '0');
-                if (avail > 0) openCount++;
-                totalAvail += Math.max(0, avail);
-            });
-            const heroOpen = document.getElementById('heroOpenEventsStat');
-            const heroTotal = document.getElementById('heroTotalTicketsStat');
-            if (heroOpen) heroOpen.textContent = `${openCount} / ${cards.length}`;
-            if (heroTotal) heroTotal.textContent = String(totalAvail);
-        }
-
         // Update Event Details page if matching
         const detailsHeader = document.querySelector('[data-event-details]');
         if (detailsHeader && (detailsHeader.getAttribute('data-event-details') || '').toLowerCase() === normalizedId) {
-            const ui = getStockPresentation(availableTickets, totalTickets, true);
+            const prevAvail = Number(detailsHeader.getAttribute('data-available-tickets') || '0');
+            const prevTotal = Number(detailsHeader.getAttribute('data-total-tickets') || '0');
+            const prevOpen = detailsHeader.getAttribute('data-is-open') !== 'false';
+
+            const availableTickets = typeof availableOverride === 'number' ? availableOverride : prevAvail;
+            const totalTickets = typeof totalOverride === 'number' ? totalOverride : prevTotal;
+            const isOpen = typeof isOpenOverride === 'boolean' ? isOpenOverride : prevOpen;
+
+            detailsHeader.setAttribute('data-available-tickets', String(availableTickets));
+            detailsHeader.setAttribute('data-total-tickets', String(totalTickets));
+            detailsHeader.setAttribute('data-is-open', isOpen ? 'true' : 'false');
+
+            const ui = getEventPresentation(availableTickets, totalTickets, isOpen, true);
 
             const badge = document.querySelector('[data-details-stock-badge]');
             if (badge) {
@@ -206,12 +248,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 progress.style.backgroundColor = ui.barColor;
             }
 
+            const closedPanel = document.querySelector('[data-details-closed-panel]');
             const soldPanel = document.querySelector('[data-details-soldout-panel]');
             const detailsForm = document.querySelector('[data-details-book-form]');
-            if (soldPanel && detailsForm) {
-                soldPanel.classList.toggle('d-none', !ui.isSoldOut);
-                detailsForm.classList.toggle('d-none', ui.isSoldOut);
-            }
+            if (closedPanel) closedPanel.classList.toggle('d-none', !ui.isClosed);
+            if (soldPanel) soldPanel.classList.toggle('d-none', ui.isClosed || !ui.isSoldOut);
+            if (detailsForm) detailsForm.classList.toggle('d-none', ui.isClosed || ui.isSoldOut);
 
             const maxAllowed = Math.min(10, Math.max(1, availableTickets));
             const qtyLabel = document.querySelector('[data-details-qty-label]');
@@ -251,7 +293,11 @@ document.addEventListener('DOMContentLoaded', () => {
             .build();
 
         connection.on('InventoryUpdated', (eventId, availableTickets, totalTickets) => {
-            applyInventoryUpdate(eventId, availableTickets, totalTickets);
+            syncEventVisuals(eventId, availableTickets, totalTickets, undefined);
+        });
+
+        connection.on('EventSaleStatusUpdated', (eventId, isOpen) => {
+            syncEventVisuals(eventId, undefined, undefined, Boolean(isOpen));
         });
 
         connection.on('BookingStatusUpdated', (bookingId, _eventId, _userId, status) => {
@@ -283,5 +329,129 @@ document.addEventListener('DOMContentLoaded', () => {
             .catch(() => setSignalRState(false, 'Ngoại tuyến', '#94a3b8'));
     } else {
         setSignalRState(false, 'Ngoại tuyến', '#94a3b8');
+    }
+
+    // 5. Admin Create/Edit Event modal controller
+    const adminModalEl = document.getElementById('etAdminEventModal');
+    if (adminModalEl && typeof bootstrap !== 'undefined') {
+        const adminModal = new bootstrap.Modal(adminModalEl);
+        let adminIsHiding = false;
+        let adminReopenRequested = false;
+
+        adminModalEl.addEventListener('hide.bs.modal', () => { adminIsHiding = true; });
+        adminModalEl.addEventListener('hidden.bs.modal', () => {
+            adminIsHiding = false;
+            if (adminReopenRequested) {
+                adminReopenRequested = false;
+                adminModal.show();
+            }
+        });
+
+        const showAdminModal = () => {
+            if (adminIsHiding) {
+                adminReopenRequested = true;
+            } else {
+                adminModal.show();
+            }
+        };
+
+        const modalTitle = document.getElementById('etAdminEventModalLabel');
+        const idInput = document.getElementById('adminEventIdInput');
+        const titleInput = document.getElementById('adminEventTitleInput');
+        const catInput = document.getElementById('adminEventCategoryInput');
+        const venueInput = document.getElementById('adminEventVenueInput');
+        const dateInput = document.getElementById('adminEventDateInput');
+        const ticketsInput = document.getElementById('adminEventTicketsInput');
+        const priceInput = document.getElementById('adminEventPriceInput');
+        const openSwitch = document.getElementById('adminEventOpenSwitch');
+        const presetSelect = document.getElementById('adminImagePresetSelect');
+        const imgUrlInput = document.getElementById('adminImageUrlInput');
+        const imgPreview = document.getElementById('adminImagePreview');
+        const descInput = document.getElementById('adminEventDescInput');
+        const saveBtn = document.getElementById('adminSaveEventBtn');
+
+        const syncPreviewFromUrl = (url) => {
+            const clean = (url || '').trim();
+            if (imgPreview) {
+                imgPreview.src = clean || '/images/events/concert-stage.jpg';
+            }
+            if (presetSelect) {
+                const match = Array.from(presetSelect.options).find((opt) => opt.value === clean);
+                presetSelect.value = match ? match.value : '__custom__';
+            }
+        };
+
+        if (presetSelect) {
+            presetSelect.addEventListener('change', () => {
+                if (presetSelect.value !== '__custom__' && imgUrlInput) {
+                    imgUrlInput.value = presetSelect.value;
+                    if (imgPreview) imgPreview.src = presetSelect.value;
+                }
+            });
+        }
+
+        if (imgUrlInput) {
+            imgUrlInput.addEventListener('input', () => {
+                syncPreviewFromUrl(imgUrlInput.value);
+            });
+        }
+
+        document.querySelectorAll('[data-admin-open-create]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                if (modalTitle) modalTitle.textContent = 'Thêm sự kiện mới';
+                if (idInput) idInput.value = '';
+                if (titleInput) titleInput.value = '';
+                if (catInput) catInput.value = 'Âm nhạc';
+                if (venueInput) venueInput.value = '';
+                if (dateInput) dateInput.value = dateInput.dataset.defaultDate || '';
+                if (ticketsInput) ticketsInput.value = '50';
+                if (priceInput) priceInput.value = '150000';
+                if (openSwitch) openSwitch.checked = true;
+                const defaultImg = imgUrlInput?.dataset.defaultImg || '/images/events/concert-stage.jpg';
+                if (imgUrlInput) imgUrlInput.value = defaultImg;
+                syncPreviewFromUrl(defaultImg);
+                if (descInput) descInput.value = '';
+                if (saveBtn) saveBtn.disabled = false;
+                showAdminModal();
+            });
+        });
+
+        document.querySelectorAll('[data-admin-open-edit]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                const evId = btn.getAttribute('data-event-id') || '';
+                if (modalTitle) modalTitle.textContent = 'Chỉnh sửa sự kiện';
+                if (idInput) idInput.value = evId;
+                if (titleInput) titleInput.value = btn.getAttribute('data-event-title') || '';
+                if (catInput) catInput.value = btn.getAttribute('data-event-category') || '';
+                if (venueInput) venueInput.value = btn.getAttribute('data-event-venue') || '';
+                if (dateInput) dateInput.value = btn.getAttribute('data-event-date') || '';
+                if (ticketsInput) ticketsInput.value = btn.getAttribute('data-event-total') || '1';
+                if (priceInput) priceInput.value = btn.getAttribute('data-event-price') || '0';
+                if (openSwitch) openSwitch.checked = btn.getAttribute('data-event-open') !== 'false';
+                const evImg = btn.getAttribute('data-event-image') || '/images/events/concert-stage.jpg';
+                if (imgUrlInput) imgUrlInput.value = evImg;
+                syncPreviewFromUrl(evImg);
+                if (descInput) descInput.value = '';
+
+                showAdminModal();
+
+                if (evId && descInput) {
+                    if (saveBtn) saveBtn.disabled = true;
+                    try {
+                        const res = await fetch(`/Admin?handler=EventJson&id=${encodeURIComponent(evId)}`, { cache: 'no-store' });
+                        if (res.ok) {
+                            const data = await res.json();
+                            if (idInput && idInput.value === evId) {
+                                descInput.value = data.description || '';
+                            }
+                        }
+                    } catch {
+                        // Leave empty if transient network issue
+                    } finally {
+                        if (saveBtn) saveBtn.disabled = false;
+                    }
+                }
+            });
+        });
     }
 });

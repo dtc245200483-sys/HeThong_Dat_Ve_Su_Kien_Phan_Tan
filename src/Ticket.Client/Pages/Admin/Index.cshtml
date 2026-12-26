@@ -1,0 +1,498 @@
+@page
+@using System.Globalization
+@using Ticket.Client.Pages.AdminPanel
+@using Ticket.Client.Services
+@model IndexModel
+@{
+    ViewData["Title"] = "Quản trị hệ thống";
+    ViewData["ActiveNav"] = "Admin";
+
+    var dash = Model.Dashboard;
+    var defaultEventDateStr = DateTime.Today.AddDays(30).AddHours(19).ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture);
+    var firstPresetUrl = IndexModel.ImagePresets.Count > 0 ? IndexModel.ImagePresets[0].Url : "/images/events/concert-stage.jpg";
+}
+
+<section class="et-page-header">
+    <div class="container">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div>
+                <h1 class="et-page-title mb-1">Bảng điều khiển Quản trị</h1>
+                <p class="et-page-sub mb-0">
+                    Theo dõi doanh thu ước tính, tỉ lệ lấp đầy vé, quản lý sự kiện và xuất báo cáo đơn hàng CSV.
+                </p>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-primary px-3" data-admin-open-create>+ Thêm sự kiện</button>
+                <a class="btn btn-outline-secondary px-3" asp-page="/Index">Trang người dùng &rarr;</a>
+            </div>
+        </div>
+    </div>
+</section>
+
+<div class="container py-4">
+    @if (!string.IsNullOrWhiteSpace(Model.ConnectionWarning))
+    {
+        <div class="et-alert et-alert-warning mb-4" role="alert">
+            <strong>Chưa tải được đầy đủ dữ liệu quản trị:</strong> @Model.ConnectionWarning
+        </div>
+    }
+
+    @if (dash is not null)
+    {
+        <!-- 1. KPI Summary Cards -->
+        <section class="row row-cols-1 row-cols-sm-2 row-cols-xl-4 g-3 mb-4">
+            <div class="col">
+                <div class="et-admin-kpi">
+                    <div class="et-admin-kpi-label">Doanh thu ước tính</div>
+                    <div class="et-admin-kpi-val text-primary">@IndexModel.FormatVndExact(dash.TotalEstimatedRevenue)</div>
+                    <div class="et-admin-kpi-sub">@dash.ConfirmedBookingsTickets vé từ @dash.ConfirmedBookings đơn đã xác nhận</div>
+                </div>
+            </div>
+            <div class="col">
+                <div class="et-admin-kpi">
+                    <div class="et-admin-kpi-label">Tỉ lệ lấp đầy</div>
+                    <div class="et-admin-kpi-val text-success">@dash.FillRatePercent.ToString("0.#")%</div>
+                    <div class="et-admin-kpi-sub">@dash.TotalTicketsAllocated / @dash.TotalTicketsCapacity vé đã bán & giữ</div>
+                </div>
+            </div>
+            <div class="col">
+                <div class="et-admin-kpi">
+                    <div class="et-admin-kpi-label">Tổng số sự kiện</div>
+                    <div class="et-admin-kpi-val">@dash.TotalEvents</div>
+                    <div class="et-admin-kpi-sub">@dash.OpenEventsCount đang mở bán · @dash.ClosedEventsCount tạm đóng</div>
+                </div>
+            </div>
+            <div class="col">
+                <div class="et-admin-kpi">
+                    <div class="et-admin-kpi-label">Tổng đơn đặt vé</div>
+                    <div class="et-admin-kpi-val">@dash.TotalBookings</div>
+                    <div class="et-admin-kpi-sub">@dash.PendingBookings đang xử lý · @dash.CancelledBookings đã hủy</div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 2. Pure CSS Analytics Charts -->
+        <section class="row g-4 mb-4">
+            <div class="col-lg-5">
+                <div class="et-surface p-4 h-100">
+                    <h2 class="h6 fw-bold mb-1">Phân bổ đơn theo trạng thái</h2>
+                    <p class="small text-muted mb-3">Tổng cộng @dash.TotalBookings đơn trên toàn hệ thống</p>
+
+                    @{
+                        var statusBars = new (string Label, int Count, string Color)[]
+                        {
+                            ("Đã xác nhận (Confirmed)", dash.ConfirmedBookings, "#16a34a"),
+                            ("Đang chờ xử lý (Pending)", dash.PendingBookings, "#d97706"),
+                            ("Bị từ chối (Rejected)", dash.RejectedBookings, "#dc2626"),
+                            ("Đã hủy & hoàn vé (Cancelled)", dash.CancelledBookings, "#64748b")
+                        };
+                    }
+
+                    <div class="d-flex flex-column gap-3">
+                        @foreach (var item in statusBars)
+                        {
+                            var pct = dash.TotalBookings > 0
+                                ? Math.Round(item.Count * 100.0 / dash.TotalBookings, 1)
+                                : 0.0;
+                            <div class="et-admin-bar-row">
+                                <div class="d-flex justify-content-between small">
+                                    <span class="fw-medium">@item.Label</span>
+                                    <span class="text-secondary fw-semibold">@item.Count (@pct.ToString("0.#")%)</span>
+                                </div>
+                                <div class="et-admin-bar-track">
+                                    <div class="et-admin-bar-fill" style="width: @pct.ToString("0.#", CultureInfo.InvariantCulture)%; background-color: @item.Color;"></div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-7">
+                <div class="et-surface p-4 h-100">
+                    <h2 class="h6 fw-bold mb-1">Top 5 sự kiện hiệu suất cao</h2>
+                    <p class="small text-muted mb-3">Xếp hạng theo doanh thu ước tính &amp; số vé đã phân bổ</p>
+
+                    @if (dash.TopEvents.Count == 0)
+                    {
+                        <div class="text-muted small">Chưa có dữ liệu sự kiện.</div>
+                    }
+                    else
+                    {
+                        <div class="d-flex flex-column gap-3">
+                            @foreach (var top in dash.TopEvents)
+                            {
+                                var fillStr = top.FillRatePercent.ToString("0.#", CultureInfo.InvariantCulture);
+                                <div class="et-admin-bar-row">
+                                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 small">
+                                        <span class="fw-semibold text-truncate" style="max-width: 300px;" title="@top.Title">
+                                            @top.Title
+                                        </span>
+                                        <span class="text-secondary">
+                                            <strong>@IndexModel.FormatVndExact(top.EstimatedRevenue)</strong>
+                                            · @top.AllocatedTickets/@top.TotalTickets vé (@fillStr%)
+                                        </span>
+                                    </div>
+                                    <div class="et-admin-bar-track">
+                                        <div class="et-admin-bar-fill" style="width: @fillStr%; background-color: var(--et-primary);"></div>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            </div>
+        </section>
+    }
+
+    <!-- 3. Event Management Table & Controls -->
+    <section class="et-surface p-4 mb-4" id="adminEventsSection">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+            <div>
+                <h2 class="h5 fw-bold mb-0">Quản lý danh mục sự kiện (@Model.Events.Count)</h2>
+                <div class="small text-muted">Thêm mới, chỉnh sửa thông tin và đóng/mở bán vé tức thời via SignalR</div>
+            </div>
+
+            <div class="d-flex flex-wrap gap-2">
+                <form method="get" class="d-flex gap-2">
+                    <input type="hidden" name="bookingStatus" value="@Model.BookingStatus" />
+                    <input type="hidden" name="bookingEventId" value="@Model.BookingEventId" />
+                    <input type="hidden" name="bookingSearch" value="@Model.BookingSearch" />
+                    <input type="text" name="eventSearch" value="@Model.EventSearch"
+                           class="form-control form-control-sm" style="min-width: 220px;"
+                           placeholder="Tìm tên, địa điểm sự kiện..." aria-label="Tìm kiếm sự kiện quản trị" />
+                    <button type="submit" class="btn btn-outline-primary btn-sm">Tìm</button>
+                    @if (!string.IsNullOrWhiteSpace(Model.EventSearch))
+                    {
+                        <a class="btn btn-outline-secondary btn-sm"
+                           asp-page="/Admin/Index"
+                           asp-route-bookingStatus="@Model.BookingStatus"
+                           asp-route-bookingEventId="@Model.BookingEventId"
+                           asp-route-bookingSearch="@Model.BookingSearch">Xóa lọc</a>
+                    }
+                </form>
+                <button type="button" class="btn btn-primary btn-sm px-3" data-admin-open-create>+ Thêm sự kiện</button>
+            </div>
+        </div>
+
+        @if (Model.Events.Count == 0)
+        {
+            <div class="text-muted py-4 text-center">Không có sự kiện nào khớp điều kiện tìm kiếm.</div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light small text-uppercase text-muted">
+                        <tr>
+                            <th>Ảnh</th>
+                            <th>Sự kiện &amp; Địa điểm</th>
+                            <th>Thời gian</th>
+                            <th>Thể loại</th>
+                            <th>Vé còn / Tổng</th>
+                            <th>Giá vé</th>
+                            <th>Mở bán</th>
+                            <th class="text-end">Thao tác</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var ev in Model.Events)
+                        {
+                            var imgUrl = UiFormatters.ResolveEventImageUrl(ev.ImageUrl, ev.Category);
+                            var vnTime = ev.EventDate.ToOffset(TimeSpan.FromHours(7));
+                            var dateInputVal = vnTime.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture);
+
+                            <tr>
+                                <td>
+                                    <img src="@imgUrl" alt="@ev.Title" class="et-admin-thumb" loading="lazy"
+                                         onerror="this.onerror=null;this.src='/images/events/concert-stage.jpg';" />
+                                </td>
+                                <td>
+                                    <div class="fw-semibold">@ev.Title</div>
+                                    <div class="small text-muted">@ev.Venue</div>
+                                </td>
+                                <td class="small text-nowrap">@($"{vnTime:dd/MM/yyyy HH:mm}")</td>
+                                <td><span class="et-cat-badge">@ev.Category</span></td>
+                                <td class="fw-semibold text-nowrap">
+                                    <span class="@(ev.AvailableTickets <= 0 ? "text-danger" : "text-success")">@ev.AvailableTickets</span>
+                                    / @ev.TotalTickets
+                                </td>
+                                <td class="text-nowrap fw-medium">@UiFormatters.FormatPrice(ev.Price)</td>
+                                <td>
+                                    @if (ev.IsOpen)
+                                    {
+                                        <span class="et-status-pill et-status-confirmed">Đang mở</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="et-status-pill et-status-cancelled">Đã đóng</span>
+                                    }
+                                </td>
+                                <td class="text-end text-nowrap">
+                                    <div class="d-inline-flex gap-1">
+                                        <button type="button"
+                                                class="btn btn-outline-secondary btn-sm"
+                                                data-admin-open-edit
+                                                data-event-id="@ev.Id"
+                                                data-event-title="@ev.Title"
+                                                data-event-venue="@ev.Venue"
+                                                data-event-date="@dateInputVal"
+                                                data-event-category="@ev.Category"
+                                                data-event-total="@ev.TotalTickets"
+                                                data-event-price="@ev.Price.ToString("0.##", CultureInfo.InvariantCulture)"
+                                                data-event-image="@imgUrl"
+                                                data-event-open="@(ev.IsOpen ? "true" : "false")">
+                                            Sửa
+                                        </button>
+                                        <form method="post" asp-page-handler="ToggleOpen" class="d-inline">
+                                            <input type="hidden" name="id" value="@ev.Id" />
+                                            <input type="hidden" name="EventSearch" value="@Model.EventSearch" />
+                                            <input type="hidden" name="BookingStatus" value="@Model.BookingStatus" />
+                                            <input type="hidden" name="BookingEventId" value="@Model.BookingEventId" />
+                                            <input type="hidden" name="BookingSearch" value="@Model.BookingSearch" />
+                                            <button type="submit"
+                                                    class="btn btn-sm @(ev.IsOpen ? "btn-outline-warning" : "btn-outline-success")"
+                                                    data-admin-toggle-btn="@ev.Id">
+                                                @(ev.IsOpen ? "Đóng bán" : "Mở bán")
+                                            </button>
+                                        </form>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+
+    <!-- 4. All Bookings & CSV Export -->
+    <section class="et-surface p-4" id="adminBookingsSection">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+            <div>
+                <h2 class="h5 fw-bold mb-0">Danh sách đơn đặt vé (@Model.Bookings.Count)</h2>
+                <div class="small text-muted">Lọc theo trạng thái, sự kiện hoặc từ khóa và xuất file Excel CSV chuẩn UTF-8 BOM</div>
+            </div>
+            <a class="btn btn-outline-success btn-sm px-3 fw-semibold"
+               id="adminExportCsvBtn"
+               asp-page="/Admin/Index"
+               asp-page-handler="ExportCsv"
+               asp-route-bookingStatus="@Model.BookingStatus"
+               asp-route-bookingEventId="@Model.BookingEventId"
+               asp-route-bookingSearch="@Model.BookingSearch">
+                Xuất CSV
+            </a>
+        </div>
+
+        <form method="get" class="row g-2 align-items-end mb-3 pb-3 border-bottom">
+            <input type="hidden" name="eventSearch" value="@Model.EventSearch" />
+            <div class="col-md-4">
+                <label class="form-label small fw-semibold" for="bookingSearchInput">Tìm kiếm đơn</label>
+                <input id="bookingSearchInput" name="bookingSearch" value="@Model.BookingSearch"
+                       class="form-control form-control-sm"
+                       placeholder="Mã đơn, correlation ID, tên hoặc email..." />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label small fw-semibold" for="bookingStatusSelect">Trạng thái</label>
+                <select id="bookingStatusSelect" name="bookingStatus" class="form-select form-select-sm">
+                    <option value="">Tất cả trạng thái</option>
+                    <option value="Confirmed" selected="@(Model.BookingStatus == "Confirmed")">Đã xác nhận</option>
+                    <option value="Pending" selected="@(Model.BookingStatus == "Pending")">Đang chờ xử lý</option>
+                    <option value="Rejected" selected="@(Model.BookingStatus == "Rejected")">Bị từ chối</option>
+                    <option value="Cancelled" selected="@(Model.BookingStatus == "Cancelled")">Đã hủy</option>
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label small fw-semibold" for="bookingEventSelect">Sự kiện</label>
+                <select id="bookingEventSelect" name="bookingEventId" class="form-select form-select-sm">
+                    <option value="">Tất cả sự kiện</option>
+                    @foreach (var opt in Model.AllEventChoices)
+                    {
+                        <option value="@opt.Id" selected="@(Model.BookingEventId == opt.Id)">@opt.Title</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-2 d-flex gap-2">
+                <button type="submit" class="btn btn-primary btn-sm flex-grow-1">Lọc đơn</button>
+                @if (!string.IsNullOrWhiteSpace(Model.BookingStatus) || Model.BookingEventId.HasValue || !string.IsNullOrWhiteSpace(Model.BookingSearch))
+                {
+                    <a class="btn btn-outline-secondary btn-sm"
+                       asp-page="/Admin/Index"
+                       asp-route-eventSearch="@Model.EventSearch">Đặt lại</a>
+                }
+            </div>
+        </form>
+
+        @if (Model.Bookings.Count == 0)
+        {
+            <div class="text-muted py-4 text-center">Chưa có đơn đặt vé nào khớp điều kiện lọc.</div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0 small">
+                    <thead class="table-light text-uppercase text-muted">
+                        <tr>
+                            <th>Mã đơn</th>
+                            <th>Sự kiện</th>
+                            <th>Người đặt</th>
+                            <th>SL</th>
+                            <th>Trạng thái</th>
+                            <th>Thời gian gửi</th>
+                            <th class="text-end">Chi tiết</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var b in Model.Bookings)
+                        {
+                            <tr>
+                                <td>
+                                    <div class="font-monospace fw-semibold">@UiFormatters.ShortId(b.Id.ToString(), 8)</div>
+                                    <div class="text-muted font-monospace">@UiFormatters.ShortId(b.CorrelationId, 10)</div>
+                                </td>
+                                <td>
+                                    <div class="fw-semibold">@b.EventTitle</div>
+                                    <div class="text-muted">@b.Venue</div>
+                                </td>
+                                <td>
+                                    <div>@b.UserFullName</div>
+                                    <div class="text-muted">@b.UserEmail</div>
+                                </td>
+                                <td class="fw-semibold">@b.Quantity</td>
+                                <td>
+                                    <span class="@UiFormatters.GetStatusBadgeClass(b.Status)">
+                                        @UiFormatters.GetStatusShortLabel(b.Status)
+                                    </span>
+                                    @if (!string.IsNullOrWhiteSpace(b.RejectionReason))
+                                    {
+                                        <div class="text-danger mt-1">@b.RejectionReason</div>
+                                    }
+                                </td>
+                                <td class="text-nowrap">@($"{b.RequestedAt.ToOffset(TimeSpan.FromHours(7)):dd/MM HH:mm:ss}")</td>
+                                <td class="text-end">
+                                    <a class="btn btn-outline-secondary btn-sm"
+                                       asp-page="/Bookings/Status"
+                                       asp-route-id="@b.Id">Theo dõi</a>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+</div>
+
+<!-- Create / Edit Event Modal -->
+<div class="modal fade" id="etAdminEventModal" tabindex="-1" aria-labelledby="etAdminEventModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow-lg" style="border-radius: 16px;">
+            <form method="post" asp-page-handler="SaveEvent" id="adminEventForm">
+                <input type="hidden" name="EventForm.Id" id="adminEventIdInput" />
+                <input type="hidden" name="EventSearch" value="@Model.EventSearch" />
+                <input type="hidden" name="BookingStatus" value="@Model.BookingStatus" />
+                <input type="hidden" name="BookingEventId" value="@Model.BookingEventId" />
+                <input type="hidden" name="BookingSearch" value="@Model.BookingSearch" />
+
+                <div class="modal-header border-bottom">
+                    <h2 class="modal-title h5 fw-bold mb-0" id="etAdminEventModalLabel">Thêm sự kiện mới</h2>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
+                </div>
+
+                <div class="modal-body">
+                    <div class="row g-3">
+                        <div class="col-md-8">
+                            <label class="form-label fw-semibold" for="adminEventTitleInput">Tên sự kiện *</label>
+                            <input id="adminEventTitleInput" name="EventForm.Title" class="form-control" required maxlength="200"
+                                   placeholder="VD: Vietnam Distributed Systems Workshop 2027" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" for="adminEventCategoryInput">Thể loại *</label>
+                            <input id="adminEventCategoryInput" name="EventForm.Category" list="adminCategoryOptions"
+                                   class="form-control" required maxlength="100" value="Âm nhạc" />
+                            <datalist id="adminCategoryOptions">
+                                <option value="Hội thảo công nghệ"></option>
+                                <option value="Âm nhạc"></option>
+                                <option value="Workshop"></option>
+                                <option value="Concert"></option>
+                                <option value="Triển lãm"></option>
+                                <option value="Thể thao"></option>
+                            </datalist>
+                        </div>
+
+                        <div class="col-md-7">
+                            <label class="form-label fw-semibold" for="adminEventVenueInput">Địa điểm &amp; Tỉnh/Thành *</label>
+                            <input id="adminEventVenueInput" name="EventForm.Venue" class="form-control" required maxlength="300"
+                                   placeholder="VD: Nhà hát Lớn Hà Nội, Hà Nội" />
+                        </div>
+                        <div class="col-md-5">
+                            <label class="form-label fw-semibold" for="adminEventDateInput">Thời gian diễn ra (+07:00) *</label>
+                            <input id="adminEventDateInput" name="EventForm.EventDateLocal" type="datetime-local"
+                                   class="form-control" required value="@defaultEventDateStr"
+                                   data-default-date="@defaultEventDateStr" />
+                        </div>
+
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" for="adminEventTicketsInput">Tổng số vé *</label>
+                            <input id="adminEventTicketsInput" name="EventForm.TotalTickets" type="number"
+                                   class="form-control" required min="1" max="1000000" value="50" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" for="adminEventPriceInput">Giá vé (VNĐ) *</label>
+                            <input id="adminEventPriceInput" name="EventForm.Price" type="number"
+                                   class="form-control" required min="0" step="1000" value="150000" />
+                        </div>
+                        <div class="col-md-4 d-flex align-items-end">
+                            <div class="form-check form-switch mb-2">
+                                <input class="form-check-input" type="checkbox" id="adminEventOpenSwitch"
+                                       name="EventForm.IsOpen" value="true" checked />
+                                <input type="hidden" name="EventForm.IsOpen" value="false" />
+                                <label class="form-check-label fw-semibold" for="adminEventOpenSwitch">Cho phép mở bán</label>
+                            </div>
+                        </div>
+
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" for="adminImagePresetSelect">Chọn ảnh bìa mẫu (16:9)</label>
+                            <select id="adminImagePresetSelect" class="form-select">
+                                @foreach (var preset in IndexModel.ImagePresets)
+                                {
+                                    <option value="@preset.Url">@preset.Label (@preset.Category)</option>
+                                }
+                                <option value="__custom__">Nhập URL ảnh khác...</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" for="adminImageUrlInput">Đường dẫn ảnh (URL nội bộ hoặc HTTPS)</label>
+                            <input id="adminImageUrlInput" name="EventForm.ImageUrl" class="form-control" maxlength="500"
+                                   value="@firstPresetUrl" data-default-img="@firstPresetUrl"
+                                   placeholder="/images/events/concert-stage.jpg hoặc https://..." />
+                        </div>
+
+                        <div class="col-12">
+                            <div class="d-flex flex-column flex-sm-row gap-3 align-items-sm-center">
+                                <div class="et-admin-preview-box flex-shrink-0">
+                                    <img id="adminImagePreview" src="@firstPresetUrl" alt="Xem trước ảnh bìa 16:9"
+                                         onerror="this.onerror=null;this.src='/images/events/concert-stage.jpg';" />
+                                </div>
+                                <div class="small text-muted">
+                                    Ảnh bìa hiển thị tỉ lệ chuẩn <strong>16:9</strong> trên thẻ sự kiện và trang chi tiết. Bạn có thể chọn 1 trong 10 ảnh thật đóng gói sẵn hoặc dán liên kết <code>https://</code> bên ngoài.
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-12">
+                            <label class="form-label fw-semibold" for="adminEventDescInput">Mô tả chi tiết</label>
+                            <textarea id="adminEventDescInput" name="EventForm.Description" rows="3" maxlength="2000"
+                                      class="form-control" placeholder="Nội dung chương trình, diễn giả hoặc quyền lợi vé..."></textarea>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="modal-footer border-top">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Hủy</button>
+                    <button type="submit" class="btn btn-primary fw-semibold px-4" id="adminSaveEventBtn">Lưu sự kiện</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>

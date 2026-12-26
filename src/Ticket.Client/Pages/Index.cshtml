@@ -1,13 +1,13 @@
 @page
+@using System.Globalization
 @using Ticket.Client.Services
 @model IndexModel
 @{
     ViewData["Title"] = "Khám phá sự kiện";
     ViewData["ActiveNav"] = "Events";
 
-    var openEventsCount = Model.Events.Count(e => e.AvailableTickets > 0);
-    var totalAvailableTickets = Model.Events.Sum(e => e.AvailableTickets);
-    var isFiltered = !string.IsNullOrWhiteSpace(Model.Search) || !string.IsNullOrWhiteSpace(Model.Category);
+    var fromItem = Model.TotalCount == 0 ? 0 : ((Model.CurrentPage - 1) * IndexModel.DefaultPageSize) + 1;
+    var toItem = Model.TotalCount == 0 ? 0 : Math.Min(Model.TotalCount, fromItem + Model.Events.Count - 1);
 }
 
 <section class="et-page-header">
@@ -16,17 +16,17 @@
             <div>
                 <h1 class="et-page-title mb-1">Sự kiện đang mở bán</h1>
                 <p class="et-page-sub mb-0">
-                    Tra cứu số vé còn lại và đặt vé xử lý bất đồng bộ qua hàng đợi.
+                    Khám phá @Model.TotalCatalogEvents sự kiện trên toàn quốc, lọc nhanh theo nhu cầu và đặt vé bất đồng bộ thời gian thực.
                 </p>
             </div>
 
             <div class="d-flex flex-wrap align-items-center gap-2">
                 <div class="et-stat-box">
-                    <div class="et-stat-val" id="heroOpenEventsStat">@openEventsCount / @Model.Events.Count</div>
-                    <div class="et-stat-lbl">Sự kiện còn vé</div>
+                    <div class="et-stat-val" id="heroOpenEventsStat">@Model.TotalOpenEvents / @Model.TotalCatalogEvents</div>
+                    <div class="et-stat-lbl">Sự kiện mở bán</div>
                 </div>
                 <div class="et-stat-box">
-                    <div class="et-stat-val" id="heroTotalTicketsStat">@totalAvailableTickets</div>
+                    <div class="et-stat-val" id="heroTotalTicketsStat">@Model.TotalCatalogAvailableTickets</div>
                     <div class="et-stat-lbl">Tổng vé khả dụng</div>
                 </div>
                 <a class="btn btn-outline-primary px-3 py-2" asp-page="/Bookings/MyBookings" asp-route-userId="@Model.UserId">
@@ -34,6 +34,41 @@
                 </a>
             </div>
         </div>
+
+        @if (Model.FeaturedEvent is not null && !Model.HasActiveFilters && Model.CurrentPage == 1)
+        {
+            var feat = Model.FeaturedEvent;
+            var featImg = UiFormatters.ResolveEventImageUrl(feat.ImageUrl, feat.Category);
+            var featDate = feat.EventDate.ToLocalTime();
+
+            <div class="et-featured-strip mt-3">
+                <a asp-page="/Events/Details" asp-route-id="@feat.Id" asp-route-userId="@Model.UserId" class="et-featured-thumb">
+                    <img src="@featImg" alt="@feat.Title" loading="eager"
+                         onerror="this.onerror=null;this.src='/images/events/concert-stage.jpg';" />
+                </a>
+                <div class="flex-grow-1 min-w-0">
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                        <span class="et-status-pill et-status-confirmed">Sự kiện nổi bật</span>
+                        <span class="et-cat-badge">@feat.Category</span>
+                        <span class="small text-muted">@($"{featDate:HH:mm · dd/MM/yyyy}")</span>
+                    </div>
+                    <h2 class="h5 fw-bold mb-1 text-truncate">
+                        <a class="text-decoration-none text-dark" asp-page="/Events/Details" asp-route-id="@feat.Id" asp-route-userId="@Model.UserId">@feat.Title</a>
+                    </h2>
+                    <div class="small text-secondary text-truncate">@feat.Venue · Còn @feat.AvailableTickets/@feat.TotalTickets vé</div>
+                </div>
+                <div class="d-flex align-items-center gap-3 flex-shrink-0">
+                    <div class="text-end">
+                        <div class="small text-muted">Giá vé</div>
+                        <div class="et-price @(feat.Price <= 0 ? "is-free" : "")">@UiFormatters.FormatPrice(feat.Price)</div>
+                    </div>
+                    <a class="btn btn-primary btn-sm px-3 py-2"
+                       asp-page="/Events/Details" asp-route-id="@feat.Id" asp-route-userId="@Model.UserId">
+                        Xem chi tiết &rarr;
+                    </a>
+                </div>
+            </div>
+        }
     </div>
 </section>
 
@@ -42,7 +77,7 @@
         <form method="get" class="row g-3 align-items-end">
             <input type="hidden" name="category" value="@Model.Category" />
 
-            <div class="col-lg-5 col-md-6">
+            <div class="col-lg-3 col-md-6">
                 <label class="form-label" for="searchInput">Tìm kiếm sự kiện</label>
                 <div class="input-group">
                     <span class="input-group-text bg-white border-end-0 text-muted" style="border-radius: 8px 0 0 8px; border-color: var(--et-border);">
@@ -53,16 +88,49 @@
                     </span>
                     <input id="searchInput" name="search" value="@Model.Search"
                            class="form-control border-start-0 ps-1"
-                           placeholder="Nhập tên sự kiện, địa điểm..." />
+                           placeholder="Tên sự kiện, địa điểm..." />
                 </div>
             </div>
 
-            <div class="col-lg-4 col-md-6">
+            <div class="col-lg-2 col-md-6">
+                <label class="form-label" for="locationSelect">Khu vực</label>
+                <select id="locationSelect" name="location" class="form-select">
+                    <option value="">Tất cả khu vực</option>
+                    @foreach (var loc in Model.Locations)
+                    {
+                        <option value="@loc" selected="@(string.Equals(Model.Location, loc, StringComparison.OrdinalIgnoreCase))">@loc</option>
+                    }
+                </select>
+            </div>
+
+            <div class="col-lg-2 col-md-4">
+                <label class="form-label" for="priceRangeSelect">Mức giá</label>
+                <select id="priceRangeSelect" name="priceRange" class="form-select">
+                    <option value="" selected="@(string.IsNullOrWhiteSpace(Model.PriceRange))">Mọi mức giá</option>
+                    <option value="free" selected="@(Model.PriceRange == "free")">Miễn phí (0đ)</option>
+                    <option value="under200" selected="@(Model.PriceRange == "under200")">Dưới 200.000 đ</option>
+                    <option value="200to500" selected="@(Model.PriceRange == "200to500")">200.000 – 500.000 đ</option>
+                    <option value="over500" selected="@(Model.PriceRange == "over500")">Trên 500.000 đ</option>
+                </select>
+            </div>
+
+            <div class="col-lg-2 col-md-4">
+                <label class="form-label" for="sortSelect">Sắp xếp</label>
+                <select id="sortSelect" name="sortBy" class="form-select">
+                    <option value="date_asc" selected="@(string.IsNullOrWhiteSpace(Model.SortBy) || Model.SortBy == "date_asc")">Sắp diễn ra</option>
+                    <option value="date_desc" selected="@(Model.SortBy == "date_desc")">Muộn nhất trước</option>
+                    <option value="price_asc" selected="@(Model.SortBy == "price_asc")">Giá thấp → cao</option>
+                    <option value="price_desc" selected="@(Model.SortBy == "price_desc")">Giá cao → thấp</option>
+                    <option value="available_desc" selected="@(Model.SortBy == "available_desc")">Nhiều vé còn lại</option>
+                </select>
+            </div>
+
+            <div class="col-lg-3 col-md-4">
                 <label class="form-label" for="userSelect">Tài khoản đang đặt vé</label>
                 <select id="userSelect" name="userId" class="form-select" onchange="this.form.submit()">
                     @if (Model.Users.Count == 0)
                     {
-                        <option value="">(Chưa tải được danh sách người dùng)</option>
+                        <option value="">(Chưa tải được người dùng)</option>
                     }
                     else
                     {
@@ -76,9 +144,32 @@
                 </select>
             </div>
 
-            <div class="col-lg-3 col-md-12 d-flex gap-2">
-                <button type="submit" class="btn btn-primary flex-grow-1">Tìm kiếm</button>
-                @if (isFiltered)
+            <div class="col-lg-2 col-sm-6">
+                <label class="form-label" for="fromDateInput">Từ ngày</label>
+                <input id="fromDateInput" type="date" name="fromDate"
+                       value="@(Model.FromDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))"
+                       class="form-control" />
+            </div>
+
+            <div class="col-lg-2 col-sm-6">
+                <label class="form-label" for="toDateInput">Đến ngày</label>
+                <input id="toDateInput" type="date" name="toDate"
+                       value="@(Model.ToDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))"
+                       class="form-control" />
+            </div>
+
+            <div class="col-lg-4 col-md-6">
+                <div class="form-check mt-md-4 pt-1">
+                    <input class="form-check-input" type="checkbox" id="onlyAvailableCheck" name="onlyAvailable" value="true" checked="@Model.OnlyAvailable" />
+                    <label class="form-check-label fw-medium" for="onlyAvailableCheck">
+                        Chỉ hiện sự kiện còn vé khả dụng
+                    </label>
+                </div>
+            </div>
+
+            <div class="col-lg-4 col-md-6 d-flex gap-2 justify-content-lg-end">
+                <button type="submit" name="p" value="1" class="btn btn-primary px-4">Áp dụng bộ lọc</button>
+                @if (Model.HasActiveFilters)
                 {
                     <a class="btn btn-outline-secondary" asp-page="/Index" asp-route-userId="@Model.UserId">Đặt lại</a>
                 }
@@ -89,13 +180,13 @@
         {
             <div class="et-cat-chips mt-3 pt-3 border-top">
                 <a class="et-cat-chip @(string.IsNullOrWhiteSpace(Model.Category) ? "active" : "")"
-                   asp-page="/Index" asp-route-search="@Model.Search" asp-route-userId="@Model.UserId">
+                   asp-page="/Index" asp-all-route-data="@Model.BuildRouteValues(clearCategory: true, pageOverride: 1)">
                     Tất cả
                 </a>
                 @foreach (var cat in Model.Categories)
                 {
-                    <a class="et-cat-chip @(Model.Category == cat ? "active" : "")"
-                       asp-page="/Index" asp-route-search="@Model.Search" asp-route-category="@cat" asp-route-userId="@Model.UserId">
+                    <a class="et-cat-chip @(string.Equals(Model.Category, cat, StringComparison.OrdinalIgnoreCase) ? "active" : "")"
+                       asp-page="/Index" asp-all-route-data="@Model.BuildRouteValues(categoryOverride: cat, pageOverride: 1)">
                         @cat
                     </a>
                 }
@@ -122,36 +213,60 @@
                 </svg>
             </div>
             <h2 class="h5 fw-bold mb-1">Không tìm thấy sự kiện phù hợp</h2>
-            <p class="text-secondary mb-3">Thử thay đổi từ khóa tìm kiếm hoặc quay lại danh sách tất cả sự kiện.</p>
+            <p class="text-secondary mb-3">Thử nới rộng tiêu chí khu vực, mức giá hoặc khoảng thời gian tìm kiếm.</p>
             <a class="btn btn-primary" asp-page="/Index" asp-route-userId="@Model.UserId">Xem tất cả sự kiện</a>
         </div>
     }
     else if (Model.Events.Count > 0)
     {
+        <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+            <div class="small text-secondary">
+                Hiển thị <strong>@fromItem–@toItem</strong> trên tổng số <strong>@Model.TotalCount</strong> sự kiện
+            </div>
+            <div class="small text-muted">Trang @Model.CurrentPage / @Model.TotalPages</div>
+        </div>
+
         <div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-4">
             @foreach (var ev in Model.Events)
             {
+                var isClosed = !ev.IsOpen;
                 var isSoldOut = ev.AvailableTickets <= 0;
-                var isLowStock = ev.AvailableTickets > 0 && ev.AvailableTickets <= 3;
+                var isLowStock = ev.IsOpen && ev.AvailableTickets > 0 && ev.AvailableTickets <= 3;
                 var ratio = ev.TotalTickets > 0 ? (int)Math.Round(ev.AvailableTickets * 100.0 / ev.TotalTickets) : 0;
-                var stockClass = isSoldOut ? "et-status-rejected" : isLowStock ? "et-status-pending" : "et-status-confirmed";
-                var stockText = isSoldOut
-                    ? "Đã hết vé"
-                    : isLowStock
-                        ? $"Chỉ còn {ev.AvailableTickets} vé"
-                        : $"Còn {ev.AvailableTickets}/{ev.TotalTickets} vé";
-                var barColor = isSoldOut ? "#dc2626" : isLowStock ? "#d97706" : "#16a34a";
+                var stockClass = isClosed
+                    ? "et-status-cancelled"
+                    : isSoldOut
+                        ? "et-status-rejected"
+                        : isLowStock
+                            ? "et-status-pending"
+                            : "et-status-confirmed";
+                var stockText = isClosed
+                    ? "Tạm đóng bán"
+                    : isSoldOut
+                        ? "Đã hết vé"
+                        : isLowStock
+                            ? $"Chỉ còn {ev.AvailableTickets} vé"
+                            : $"Còn {ev.AvailableTickets}/{ev.TotalTickets} vé";
+                var barColor = isClosed ? "#64748b" : isSoldOut ? "#dc2626" : isLowStock ? "#d97706" : "#16a34a";
                 var localDate = ev.EventDate.ToLocalTime();
+                var coverUrl = UiFormatters.ResolveEventImageUrl(ev.ImageUrl, ev.Category);
 
                 <div class="col">
-                    <article class="et-event-card @(isSoldOut ? "is-soldout" : "") h-100 d-flex flex-column"
+                    <article class="et-event-card @(isSoldOut ? "is-soldout" : "") @(isClosed ? "is-closed" : "") h-100 d-flex flex-column"
                              data-event-card="@ev.Id"
                              data-available-tickets="@ev.AvailableTickets"
-                             data-total-tickets="@ev.TotalTickets">
-                        <div class="et-card-head">
-                            <span class="et-cat-badge">@ev.Category</span>
-                            <span class="et-status-pill @stockClass" data-event-stock-badge>@stockText</span>
-                        </div>
+                             data-total-tickets="@ev.TotalTickets"
+                             data-is-open="@(ev.IsOpen ? "true" : "false")">
+
+                        <a asp-page="/Events/Details" asp-route-id="@ev.Id" asp-route-userId="@Model.UserId"
+                           class="et-cover-16x9">
+                            <img src="@coverUrl" alt="@ev.Title" loading="lazy"
+                                 onerror="this.onerror=null;this.src='/images/events/concert-stage.jpg';" />
+                            <div class="et-cover-badges">
+                                <span class="et-cover-cat">@ev.Category</span>
+                                <span class="et-status-pill @stockClass" data-event-stock-badge>@stockText</span>
+                            </div>
+                        </a>
 
                         <div class="p-4 d-flex flex-column flex-grow-1">
                             <h2 class="et-event-title mb-3">
@@ -196,19 +311,34 @@
                                     </a>
                                 </div>
 
-                                <div class="d-grid @(isSoldOut ? "" : "d-none")" data-event-soldout>
+                                <div class="d-grid @(isClosed ? "" : "d-none")" data-event-closed>
+                                    <a class="btn btn-outline-secondary btn-sm py-2"
+                                       asp-page="/Events/Details" asp-route-id="@ev.Id" asp-route-userId="@Model.UserId">
+                                        Tạm đóng bán · Xem chi tiết
+                                    </a>
+                                </div>
+
+                                <div class="d-grid @(!isClosed && isSoldOut ? "" : "d-none")" data-event-soldout>
                                     <a class="btn btn-outline-secondary btn-sm py-2"
                                        asp-page="/Events/Details" asp-route-id="@ev.Id" asp-route-userId="@Model.UserId">
                                         Đã hết vé · Xem thông tin
                                     </a>
                                 </div>
+
                                 <form method="post" asp-page-handler="Book"
-                                      class="d-flex gap-2 align-items-center @(isSoldOut ? "d-none" : "")"
+                                      class="d-flex gap-2 align-items-center @(!isClosed && !isSoldOut ? "" : "d-none")"
                                       data-event-book-form>
                                     <input type="hidden" name="eventId" value="@ev.Id" />
                                     <input type="hidden" name="userId" value="@Model.UserId" />
                                     <input type="hidden" name="Search" value="@Model.Search" />
                                     <input type="hidden" name="Category" value="@Model.Category" />
+                                    <input type="hidden" name="Location" value="@Model.Location" />
+                                    <input type="hidden" name="PriceRange" value="@Model.PriceRange" />
+                                    <input type="hidden" name="FromDate" value="@(Model.FromDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))" />
+                                    <input type="hidden" name="ToDate" value="@(Model.ToDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))" />
+                                    <input type="hidden" name="OnlyAvailable" value="@Model.OnlyAvailable" />
+                                    <input type="hidden" name="SortBy" value="@Model.SortBy" />
+                                    <input type="hidden" name="CurrentPage" value="@Model.CurrentPage" />
                                     <input type="number" name="quantity" value="1" min="1" max="@Math.Min(10, Math.Max(1, ev.AvailableTickets))"
                                            data-event-qty-input
                                            class="form-control form-control-sm text-center fw-semibold" style="width: 64px;"
@@ -224,5 +354,32 @@
                 </div>
             }
         </div>
+
+        @if (Model.TotalPages > 1)
+        {
+            <nav aria-label="Phân trang sự kiện" class="mt-4 d-flex justify-content-center">
+                <ul class="pagination et-pagination mb-0 flex-wrap justify-content-center gap-1">
+                    <li class="page-item @(Model.CurrentPage <= 1 ? "disabled" : "")">
+                        <a class="page-link" asp-page="/Index"
+                           asp-all-route-data="@Model.BuildRouteValues(pageOverride: Math.Max(1, Model.CurrentPage - 1))">
+                            &laquo; Trước
+                        </a>
+                    </li>
+                    @for (var i = 1; i <= Model.TotalPages; i++)
+                    {
+                        <li class="page-item @(i == Model.CurrentPage ? "active" : "")">
+                            <a class="page-link" asp-page="/Index"
+                               asp-all-route-data="@Model.BuildRouteValues(pageOverride: i)">@i</a>
+                        </li>
+                    }
+                    <li class="page-item @(Model.CurrentPage >= Model.TotalPages ? "disabled" : "")">
+                        <a class="page-link" asp-page="/Index"
+                           asp-all-route-data="@Model.BuildRouteValues(pageOverride: Math.Min(Model.TotalPages, Model.CurrentPage + 1))">
+                            Sau &raquo;
+                        </a>
+                    </li>
+                </ul>
+            </nav>
+        }
     }
 </div>

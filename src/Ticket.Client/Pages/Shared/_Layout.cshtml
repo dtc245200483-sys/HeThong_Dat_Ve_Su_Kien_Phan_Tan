@@ -52,6 +52,10 @@
                             <a class="nav-link et-nav-pill @(ViewData["ActiveNav"]?.ToString() == "System" ? "active" : "")"
                                asp-page="/System/Index">Giám sát</a>
                         </li>
+                        <li class="nav-item">
+                            <a class="nav-link et-nav-pill @(ViewData["ActiveNav"]?.ToString() == "Admin" ? "active" : "")"
+                               asp-page="/Admin/Index">Quản trị</a>
+                        </li>
                     </ul>
 
                     <div class="d-flex align-items-center gap-2">
@@ -107,6 +111,7 @@
             <div class="d-flex align-items-center gap-3">
                 <a class="text-decoration-none text-muted" asp-page="/Bookings/Status">Tra cứu đơn</a>
                 <a class="text-decoration-none text-muted" asp-page="/System/Index">Giám sát</a>
+                <a class="text-decoration-none text-muted" asp-page="/Admin/Index">Quản trị</a>
                 <a class="text-decoration-none text-muted" asp-page="/Privacy">Quy định sử dụng</a>
             </div>
         </div>

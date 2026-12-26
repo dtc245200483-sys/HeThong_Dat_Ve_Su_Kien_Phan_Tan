@@ -80,4 +80,7 @@ public static class UiFormatters
         "BookingCancelled" => "Hủy & hoàn vé",
         _ => action
     };
+
+    public static string ResolveEventImageUrl(string? imageUrl, string? category) =>
+        Ticket.Shared.Messaging.EventImageCatalog.ResolveFallbackUrl(imageUrl, category);
 }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -161,6 +162,176 @@ public class TicketApiClient(
             logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for outbox retry.", ApiBaseUrl);
             return ApiResult<OutboxRetryResponse>.Fail(
                 $"Không kết nối được tới Ticket API ({ApiBaseUrl}). Hãy đảm bảo Ticket.Api đang chạy.");
+        }
+    }
+
+    public Task<ApiResult<PagedEventsDto>> GetPagedEventsAsync(
+        string? search = null,
+        string? category = null,
+        string? location = null,
+        decimal? minPrice = null,
+        decimal? maxPrice = null,
+        DateTimeOffset? fromDate = null,
+        DateTimeOffset? toDate = null,
+        bool? onlyAvailable = null,
+        bool? onlyOpen = null,
+        string? sortBy = null,
+        int page = 1,
+        int pageSize = 6,
+        CancellationToken ct = default)
+    {
+        var query = new List<string>
+        {
+            $"page={Math.Max(1, page)}",
+            $"pageSize={Math.Clamp(pageSize, 1, 24)}"
+        };
+        if (!string.IsNullOrWhiteSpace(search))
+            query.Add($"search={Uri.EscapeDataString(search.Trim())}");
+        if (!string.IsNullOrWhiteSpace(category))
+            query.Add($"category={Uri.EscapeDataString(category.Trim())}");
+        if (!string.IsNullOrWhiteSpace(location))
+            query.Add($"location={Uri.EscapeDataString(location.Trim())}");
+        if (minPrice.HasValue)
+            query.Add($"minPrice={minPrice.Value.ToString(CultureInfo.InvariantCulture)}");
+        if (maxPrice.HasValue)
+            query.Add($"maxPrice={maxPrice.Value.ToString(CultureInfo.InvariantCulture)}");
+        if (fromDate.HasValue)
+            query.Add($"fromDate={Uri.EscapeDataString(fromDate.Value.ToString("O", CultureInfo.InvariantCulture))}");
+        if (toDate.HasValue)
+            query.Add($"toDate={Uri.EscapeDataString(toDate.Value.ToString("O", CultureInfo.InvariantCulture))}");
+        if (onlyAvailable.HasValue)
+            query.Add($"onlyAvailable={onlyAvailable.Value.ToString().ToLowerInvariant()}");
+        if (onlyOpen.HasValue)
+            query.Add($"onlyOpen={onlyOpen.Value.ToString().ToLowerInvariant()}");
+        if (!string.IsNullOrWhiteSpace(sortBy))
+            query.Add($"sortBy={Uri.EscapeDataString(sortBy.Trim())}");
+
+        return SendGetAsync<PagedEventsDto>($"events/paged?{string.Join('&', query)}", ct);
+    }
+
+    public Task<ApiResult<AdminDashboardDto>> GetAdminDashboardAsync(CancellationToken ct = default) =>
+        SendGetAsync<AdminDashboardDto>("admin/dashboard", ct);
+
+    public Task<ApiResult<List<EventSummaryDto>>> GetAdminEventsAsync(
+        string? search = null,
+        string? category = null,
+        bool? isOpen = null,
+        CancellationToken ct = default)
+    {
+        var query = new List<string>();
+        if (!string.IsNullOrWhiteSpace(search))
+            query.Add($"search={Uri.EscapeDataString(search.Trim())}");
+        if (!string.IsNullOrWhiteSpace(category))
+            query.Add($"category={Uri.EscapeDataString(category.Trim())}");
+        if (isOpen.HasValue)
+            query.Add($"isOpen={isOpen.Value.ToString().ToLowerInvariant()}");
+
+        var path = query.Count == 0 ? "admin/events" : $"admin/events?{string.Join('&', query)}";
+        return SendGetAsync<List<EventSummaryDto>>(path, ct);
+    }
+
+    public async Task<ApiResult<EventDetailDto>> CreateAdminEventAsync(
+        UpsertEventRequest request,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await httpClient.PostAsJsonAsync("admin/events", request, ct);
+            return await ReadResponseAsync<EventDetailDto>(response, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for POST /admin/events.", ApiBaseUrl);
+            return ApiResult<EventDetailDto>.Fail(
+                $"Không kết nối được tới Ticket API ({ApiBaseUrl}). Hãy đảm bảo Ticket.Api đang chạy.");
+        }
+    }
+
+    public async Task<ApiResult<EventDetailDto>> UpdateAdminEventAsync(
+        Guid id,
+        UpsertEventRequest request,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await httpClient.PutAsJsonAsync($"admin/events/{id}", request, ct);
+            return await ReadResponseAsync<EventDetailDto>(response, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for PUT /admin/events/{EventId}.", ApiBaseUrl, id);
+            return ApiResult<EventDetailDto>.Fail(
+                $"Không kết nối được tới Ticket API ({ApiBaseUrl}). Hãy đảm bảo Ticket.Api đang chạy.");
+        }
+    }
+
+    public async Task<ApiResult<EventDetailDto>> ToggleAdminEventOpenAsync(Guid id, CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await httpClient.PatchAsync($"admin/events/{id}/toggle-open", null, ct);
+            return await ReadResponseAsync<EventDetailDto>(response, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for PATCH /admin/events/{EventId}/toggle-open.", ApiBaseUrl, id);
+            return ApiResult<EventDetailDto>.Fail(
+                $"Không kết nối được tới Ticket API ({ApiBaseUrl}). Hãy đảm bảo Ticket.Api đang chạy.");
+        }
+    }
+
+    public Task<ApiResult<List<BookingDetailDto>>> GetAdminBookingsAsync(
+        string? status = null,
+        Guid? eventId = null,
+        string? search = null,
+        int take = 200,
+        CancellationToken ct = default)
+    {
+        var query = new List<string> { $"take={Math.Clamp(take, 1, 1000)}" };
+        if (!string.IsNullOrWhiteSpace(status))
+            query.Add($"status={Uri.EscapeDataString(status.Trim())}");
+        if (eventId.HasValue && eventId.Value != Guid.Empty)
+            query.Add($"eventId={eventId.Value}");
+        if (!string.IsNullOrWhiteSpace(search))
+            query.Add($"search={Uri.EscapeDataString(search.Trim())}");
+
+        return SendGetAsync<List<BookingDetailDto>>($"admin/bookings?{string.Join('&', query)}", ct);
+    }
+
+    public async Task<(bool IsSuccess, byte[]? Bytes, string? FileName, string? ErrorMessage)> ExportAdminBookingsCsvAsync(
+        string? status = null,
+        Guid? eventId = null,
+        string? search = null,
+        CancellationToken ct = default)
+    {
+        var query = new List<string>();
+        if (!string.IsNullOrWhiteSpace(status))
+            query.Add($"status={Uri.EscapeDataString(status.Trim())}");
+        if (eventId.HasValue && eventId.Value != Guid.Empty)
+            query.Add($"eventId={eventId.Value}");
+        if (!string.IsNullOrWhiteSpace(search))
+            query.Add($"search={Uri.EscapeDataString(search.Trim())}");
+
+        var path = query.Count == 0 ? "admin/bookings/export" : $"admin/bookings/export?{string.Join('&', query)}";
+        try
+        {
+            using var response = await httpClient.GetAsync(path, ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                var raw = await response.Content.ReadAsStringAsync(ct);
+                return (false, null, null, TryExtractError(raw) ?? $"Lỗi HTTP {(int)response.StatusCode}.");
+            }
+
+            var bytes = await response.Content.ReadAsByteArrayAsync(ct);
+            var fileName = response.Content.Headers.ContentDisposition?.FileNameStar
+                ?? response.Content.Headers.ContentDisposition?.FileName?.Trim('"')
+                ?? $"bookings-export-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}.csv";
+            return (true, bytes, fileName, null);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for CSV export.", ApiBaseUrl);
+            return (false, null, null, $"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
         }
     }
 

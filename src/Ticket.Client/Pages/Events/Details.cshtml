@@ -23,19 +23,33 @@
 else if (Model.Event is not null)
 {
     var ev = Model.Event;
+    var isClosed = !ev.IsOpen;
     var isSoldOut = ev.AvailableTickets <= 0;
-    var isLowStock = ev.AvailableTickets > 0 && ev.AvailableTickets <= 3;
+    var isLowStock = ev.IsOpen && ev.AvailableTickets > 0 && ev.AvailableTickets <= 3;
     var ratio = ev.TotalTickets > 0 ? (int)Math.Round(ev.AvailableTickets * 100.0 / ev.TotalTickets) : 0;
-    var stockClass = isSoldOut ? "et-status-rejected" : isLowStock ? "et-status-pending" : "et-status-confirmed";
-    var stockText = isSoldOut
-        ? "Đã hết vé"
-        : isLowStock
-            ? $"Chỉ còn {ev.AvailableTickets} vé cuối"
-            : $"Còn {ev.AvailableTickets} / {ev.TotalTickets} vé";
-    var barColor = isSoldOut ? "#dc2626" : isLowStock ? "#d97706" : "#16a34a";
+    var stockClass = isClosed
+        ? "et-status-cancelled"
+        : isSoldOut
+            ? "et-status-rejected"
+            : isLowStock
+                ? "et-status-pending"
+                : "et-status-confirmed";
+    var stockText = isClosed
+        ? "Tạm đóng bán"
+        : isSoldOut
+            ? "Đã hết vé"
+            : isLowStock
+                ? $"Chỉ còn {ev.AvailableTickets} vé cuối"
+                : $"Còn {ev.AvailableTickets} / {ev.TotalTickets} vé";
+    var barColor = isClosed ? "#64748b" : isSoldOut ? "#dc2626" : isLowStock ? "#d97706" : "#16a34a";
     var localDate = ev.EventDate.ToLocalTime();
+    var coverUrl = UiFormatters.ResolveEventImageUrl(ev.ImageUrl, ev.Category);
 
-    <section class="et-page-header" data-event-details="@ev.Id" data-total-tickets="@ev.TotalTickets">
+    <section class="et-page-header"
+             data-event-details="@ev.Id"
+             data-total-tickets="@ev.TotalTickets"
+             data-available-tickets="@ev.AvailableTickets"
+             data-is-open="@(ev.IsOpen ? "true" : "false")">
         <div class="container">
             <a class="et-back-link d-inline-flex align-items-center gap-1 mb-2" asp-page="/Index" asp-route-userId="@Model.UserId">
                 &larr; Quay lại danh sách sự kiện
@@ -56,6 +70,10 @@ else if (Model.Event is not null)
     <div class="container py-4">
         <div class="row g-4 align-items-start">
             <div class="col-lg-7">
+                <div class="et-detail-cover mb-4">
+                    <img src="@coverUrl" alt="@ev.Title"
+                         onerror="this.onerror=null;this.src='/images/events/concert-stage.jpg';" />
+                </div>
                 <div class="et-surface p-4">
                     <h2 class="h5 fw-bold mb-3">Giới thiệu sự kiện</h2>
                     <p class="text-secondary mb-4">@ev.Description</p>
@@ -103,7 +121,16 @@ else if (Model.Event is not null)
                         <span class="et-price @(ev.Price <= 0 ? "is-free" : "")">@UiFormatters.FormatPrice(ev.Price)</span>
                     </div>
 
-                    <div class="@(isSoldOut ? "" : "d-none")" data-details-soldout-panel>
+                    <div class="@(isClosed ? "" : "d-none")" data-details-closed-panel>
+                        <div class="et-alert et-alert-warning mb-3">
+                            Sự kiện này hiện đang tạm đóng bán vé theo cấu hình quản trị viên. Các đơn đã đặt trước vẫn có thể tra cứu hoặc hủy vé bình thường.
+                        </div>
+                        <div class="d-grid">
+                            <a class="btn btn-primary" asp-page="/Index" asp-route-userId="@Model.UserId">Khám phá sự kiện khác</a>
+                        </div>
+                    </div>
+
+                    <div class="@(!isClosed && isSoldOut ? "" : "d-none")" data-details-soldout-panel>
                         <div class="et-alert et-alert-danger mb-3">
                             Sự kiện này hiện đã hết vé. Bạn vẫn có thể xem các đơn đã đặt trước đó trong mục Vé của tôi.
                         </div>
@@ -112,7 +139,7 @@ else if (Model.Event is not null)
                         </div>
                     </div>
 
-                    <form method="post" asp-page-handler="Book" class="@(isSoldOut ? "d-none" : "")" data-details-book-form>
+                    <form method="post" asp-page-handler="Book" class="@(!isClosed && !isSoldOut ? "" : "d-none")" data-details-book-form>
                         <div class="mb-3">
                             <label class="form-label" for="bookingUserSelect">Người đặt vé</label>
                             <select id="bookingUserSelect" asp-for="UserId" class="form-select">
