@@ -1102,13 +1102,32 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
         var shortReg = await _client.PostAsJsonAsync("/auth/register", new RegisterRequest(
             "Phone Checker",
             $"shortphone.{Guid.NewGuid():N}@example.com",
-            "123",
+            "091234567",
             "TestPass123!"));
         Assert.Equal(HttpStatusCode.BadRequest, shortReg.StatusCode);
+
+        var longReg = await _client.PostAsJsonAsync("/auth/register", new RegisterRequest(
+            "Phone Checker",
+            $"longphone.{Guid.NewGuid():N}@example.com",
+            "091234567890",
+            "TestPass123!"));
+        Assert.Equal(HttpStatusCode.BadRequest, longReg.StatusCode);
+
+        var nonVnReg = await _client.PostAsJsonAsync("/auth/register", new RegisterRequest(
+            "Phone Checker",
+            $"nonvn.{Guid.NewGuid():N}@example.com",
+            "1912345678",
+            "TestPass123!"));
+        Assert.Equal(HttpStatusCode.BadRequest, nonVnReg.StatusCode);
 
         using var authedClient = await CreateAuthenticatedClientAsync();
         var badProfile = await authedClient.PutAsJsonAsync("/auth/me", new UpdateProfileRequest("Nguyễn Văn An", "bad!phone#"));
         Assert.Equal(HttpStatusCode.BadRequest, badProfile.StatusCode);
+
+        Assert.True(Ticket.Shared.Messaging.PhoneNumberValidator.IsValidOptional("0912 345 678"));
+        Assert.True(Ticket.Shared.Messaging.PhoneNumberValidator.IsValidOptional("02438551234"));
+        Assert.True(Ticket.Shared.Messaging.PhoneNumberValidator.IsValidOptional("+84 912 345 678"));
+        Assert.False(Ticket.Shared.Messaging.PhoneNumberValidator.IsValidOptional("+14155552671"));
     }
 }
 
