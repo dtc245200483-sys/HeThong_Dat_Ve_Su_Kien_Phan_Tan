@@ -245,7 +245,8 @@
                             <tbody>
                                 @foreach (var issue in Model.PaymentIssues)
                                 {
-                                    var latestTx = issue.Transactions?.FirstOrDefault();
+                                    var paymentTx = issue.Transactions?.FirstOrDefault(t => t.Outcome != "RefundAccountInfo");
+                                    var refundInfoTx = issue.Transactions?.FirstOrDefault(t => t.Outcome == "RefundAccountInfo");
                                     <tr>
                                         <td>
                                             <div class="mono-id fw-bold text-primary">@(issue.PaymentCode ?? UiFormatters.ShortId(issue.Id.ToString(), 8))</div>
@@ -253,29 +254,42 @@
                                             <div class="text-muted">@issue.UserEmail</div>
                                         </td>
                                         <td>
-                                            <div class="fw-semibold text-truncate" style="max-width: 180px;">@issue.EventTitle</div>
+                                            <div class="fw-semibold" style="max-width: 170px;">@issue.EventTitle</div>
                                             <div>Cần: <strong>@IndexModel.FormatVndExact(issue.TotalAmount)</strong></div>
-                                            @if (latestTx is not null)
+                                            @if (paymentTx is not null)
                                             {
-                                                <div class="text-danger">Nhận: <strong>@IndexModel.FormatVndExact(latestTx.PaidAmount)</strong> (@UiFormatters.GetPaymentOutcomeLabel(latestTx.Outcome))</div>
+                                                <div class="text-danger">Nhận: <strong>@IndexModel.FormatVndExact(paymentTx.PaidAmount)</strong> (@UiFormatters.GetPaymentOutcomeLabel(paymentTx.Outcome))</div>
                                             }
                                         </td>
-                                        <td class="text-danger">@(issue.RejectionReason ?? latestTx?.Note ?? "Cần đối soát hoàn tiền")</td>
+                                        <td style="min-width: 210px;">
+                                            <div class="text-danger">@(issue.RejectionReason ?? paymentTx?.Note ?? "Cần đối soát hoàn tiền")</div>
+                                            @if (refundInfoTx is not null)
+                                            {
+                                                <div class="mt-1 px-2 py-1 rounded bg-info-subtle text-dark border border-info-subtle small">
+                                                    <strong>Khách gửi STK:</strong> @refundInfoTx.Note
+                                                </div>
+                                            }
+                                        </td>
                                         <td class="text-end text-nowrap">
-                                            <form method="post" asp-page-handler="ResolveRefund" class="d-inline"
-                                                  data-confirm-message="Xác nhận đã kiểm tra đối soát / hoàn tiền xong cho đơn của '@issue.UserEmail'?"
-                                                  data-confirm-ok="Xác nhận đã hoàn tiền"
-                                                  data-confirm-variant="primary">
-                                                <input type="hidden" name="id" value="@issue.Id" />
-                                                <input type="hidden" name="resolvedNote" value="Admin đã đối soát hoàn tiền xong" />
-                                                <input type="hidden" name="EventSearch" value="@Model.EventSearch" />
-                                                <input type="hidden" name="BookingStatus" value="@Model.BookingStatus" />
-                                                <input type="hidden" name="BookingEventId" value="@Model.BookingEventId" />
-                                                <input type="hidden" name="BookingSearch" value="@Model.BookingSearch" />
-                                                <button type="submit" class="btn btn-sm btn-outline-primary" data-resolve-refund-btn="@issue.Id">
-                                                    Đã hoàn tiền
-                                                </button>
-                                            </form>
+                                            <div class="d-flex flex-column gap-1 align-items-end">
+                                                <form method="post" asp-page-handler="ResolveRefund" class="w-100"
+                                                      data-confirm-message="Xác nhận đã kiểm tra đối soát / hoàn tiền xong cho đơn của '@issue.UserEmail'?"
+                                                      data-confirm-ok="Xác nhận đã hoàn tiền"
+                                                      data-confirm-variant="primary">
+                                                    <input type="hidden" name="id" value="@issue.Id" />
+                                                    <input type="hidden" name="resolvedNote" value="Admin đã đối soát hoàn tiền xong" />
+                                                    <input type="hidden" name="EventSearch" value="@Model.EventSearch" />
+                                                    <input type="hidden" name="BookingStatus" value="@Model.BookingStatus" />
+                                                    <input type="hidden" name="BookingEventId" value="@Model.BookingEventId" />
+                                                    <input type="hidden" name="BookingSearch" value="@Model.BookingSearch" />
+                                                    <button type="submit" class="btn btn-sm btn-outline-primary w-100" data-resolve-refund-btn="@issue.Id">
+                                                        Đã hoàn tiền
+                                                    </button>
+                                                </form>
+                                                <a class="btn btn-sm btn-outline-secondary w-100"
+                                                   asp-page="/Bookings/Status"
+                                                   asp-route-id="@issue.Id">Chi tiết</a>
+                                            </div>
                                         </td>
                                     </tr>
                                 }

@@ -103,9 +103,28 @@ public static class UiFormatters
         "Overpaid" => "Chuyển dư tiền",
         "LateAfterExpiry" => "Chuyển sau hết hạn",
         "DuplicatePaymentAfterConfirm" => "Chuyển trùng sau xác nhận",
+        "RefundAccountInfo" => "TK nhận hoàn tiền",
         "NotPayableState" => "Trạng thái không hợp lệ",
         _ => outcome
     };
+
+    public static bool IsDismissibleBooking(Ticket.Shared.DTOs.BookingDetailDto booking)
+    {
+        if (booking.Status is "Expired" or "Rejected" or "Cancelled")
+        {
+            return true;
+        }
+
+        if (booking.Status == "Confirmed")
+        {
+            var eventEnded = booking.EventDate != default && booking.EventDate < DateTimeOffset.UtcNow;
+            var allPassesUsed = booking.Tickets is { Count: > 0 } &&
+                                booking.Tickets.All(p => p.CheckedInAt.HasValue || p.IsVoided);
+            return eventEnded || allPassesUsed;
+        }
+
+        return false;
+    }
 
     public static string ResolveEventImageUrl(string? imageUrl, string? category) =>
         Ticket.Shared.Messaging.EventImageCatalog.ResolveFallbackUrl(imageUrl, category);

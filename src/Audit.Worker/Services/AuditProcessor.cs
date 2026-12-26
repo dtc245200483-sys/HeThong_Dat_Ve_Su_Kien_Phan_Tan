@@ -54,9 +54,12 @@ public class AuditProcessor(
                 }
 
                 var action = $"Booking{evt.Status}";
-                var detail = string.IsNullOrWhiteSpace(evt.RejectionReason)
+                var cleanReason = string.IsNullOrWhiteSpace(evt.RejectionReason)
+                    ? null
+                    : evt.RejectionReason.Trim().TrimEnd('.');
+                var detail = string.IsNullOrWhiteSpace(cleanReason)
                     ? $"Trạng thái: {evt.Status}. Số vé giao dịch: {evt.Quantity}. Tồn kho sau xử lý: {evt.AvailableTickets}/{evt.TotalTickets}."
-                    : $"Trạng thái: {evt.Status}. Lý do: {evt.RejectionReason}. Tồn kho: {evt.AvailableTickets}/{evt.TotalTickets}.";
+                    : $"Trạng thái: {evt.Status}. Lý do: {cleanReason}. Tồn kho: {evt.AvailableTickets}/{evt.TotalTickets}.";
 
                 if (detail.Length > 500)
                 {

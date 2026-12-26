@@ -26,6 +26,7 @@ public static class BookingEndpoints
 
         group.MapGet("/mine", async (
             string? status,
+            bool? includeHidden,
             HttpContext httpContext,
             TicketingDbContext db,
             IOptions<PaymentOptions> paymentOptions,
@@ -43,6 +44,11 @@ public static class BookingEndpoints
                 .Include(b => b.User)
                 .Include(b => b.TicketPasses)
                 .Where(b => b.UserId == currentUserId.Value);
+
+            if (includeHidden != true)
+            {
+                query = query.Where(b => b.HiddenByUserAt == null);
+            }
 
             if (!string.IsNullOrWhiteSpace(status))
             {
@@ -663,7 +669,230 @@ public static class BookingEndpoints
         .Produces(StatusCodes.Status404NotFound)
         .Produces(StatusCodes.Status409Conflict);
 
+        group.MapPost("/{id:guid}/refund-info", async (
+            Guid id,
+            SubmitRefundInfoRequest req,
+            HttpContext httpContext,
+            TicketingDbContext db,
+            CancellationToken ct) =>
+        {
+            var currentUserId = httpContext.User.GetUserId();
+            if (!currentUserId.HasValue)
+            {
+                return Results.Unauthorized();
+            }
+
+            var bankName = (req.BankName ?? string.Empty).Trim();
+            var accountNumber = (req.AccountNumber ?? string.Empty).Trim();
+            var accountHolder = (req.AccountHolder ?? string.Empty).Trim();
+            var extraNote = string.IsNullOrWhiteSpace(req.Note) ? null : req.Note.Trim();
+
+            if (string.IsNullOrWhiteSpace(bankName) || bankName.Length > 80)
+            {
+                return Results.BadRequest(new { error = "Vui lòng nhập tên ngân hàng nhận hoàn tiền (tối đa 80 ký tự)." });
+            }
+
+            if (string.IsNullOrWhiteSpace(accountNumber) || accountNumber.Length is < 4 or > 30)
+            {
+                return Results.BadRequest(new { error = "Số tài khoản nhận hoàn tiền phải từ 4 đến 30 ký tự." });
+            }
+
+            if (string.IsNullOrWhiteSpace(accountHolder) || accountHolder.Length > 100)
+            {
+                return Results.BadRequest(new { error = "Vui lòng nhập tên chủ tài khoản (tối đa 100 ký tự)." });
+            }
+
+            if (extraNote is not null && extraNote.Length > 120)
+            {
+                extraNote = extraNote[..120];
+            }
+
+            var booking = await db.Bookings
+                .Include(b => b.Event)
+                .Include(b => b.User)
+                .Include(b => b.TicketPasses)
+                .Include(b => b.PaymentTransactions)
+                .FirstOrDefaultAsync(b => b.Id == id, ct);
+
+            if (booking is null)
+            {
+                return Results.NotFound(new { error = $"Không tìm thấy đơn đặt vé với ID '{id}'." });
+            }
+
+            if (booking.UserId != currentUserId.Value && !httpContext.User.IsAdmin())
+            {
+                return Results.Json(
+                    new { error = "Bạn chỉ có quyền cập nhật thông tin hoàn tiền cho đơn đặt vé của chính mình." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            if (booking.Status != BookingStatus.RefundRequired)
+            {
+                return Results.Conflict(new
+                {
+                    error = $"Chỉ có thể gửi tài khoản nhận hoàn tiền khi đơn đang ở trạng thái RefundRequired (hiện tại: {booking.Status})."
+                });
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            var formattedNote = extraNote is null
+                ? $"STK hoàn: {bankName} | {accountNumber} | {accountHolder}"
+                : $"STK hoàn: {bankName} | {accountNumber} | {accountHolder} ({extraNote})";
+            if (formattedNote.Length > 300)
+            {
+                formattedNote = formattedNote[..300];
+            }
+
+            var existingInfoTx = booking.PaymentTransactions
+                .FirstOrDefault(t => t.Outcome == "RefundAccountInfo" && t.ResolvedAt == null);
+
+            if (existingInfoTx is not null)
+            {
+                existingInfoTx.Note = formattedNote;
+                existingInfoTx.ReceivedAt = now;
+            }
+            else
+            {
+                var infoTx = new PaymentTransaction
+                {
+                    Id = Guid.NewGuid(),
+                    BookingId = booking.Id,
+                    Provider = "Customer",
+                    ExternalTransactionId = null,
+                    PaymentCode = booking.PaymentCode ?? "-",
+                    ExpectedAmount = booking.TotalAmount,
+                    PaidAmount = 0m,
+                    Outcome = "RefundAccountInfo",
+                    Note = formattedNote,
+                    ReceivedAt = now
+                };
+                booking.PaymentTransactions.Add(infoTx);
+                await db.PaymentTransactions.AddAsync(infoTx, ct);
+            }
+
+            await db.SaveChangesAsync(ct);
+
+            return Results.Ok(booking.ToDetailDto(includeQrDetails: false));
+        })
+        .WithName("SubmitBookingRefundInfo")
+        .WithSummary("Khách hàng gửi hoặc cập nhật thông tin tài khoản nhận hoàn tiền cho đơn RefundRequired")
+        .Produces<BookingDetailDto>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status403Forbidden)
+        .Produces(StatusCodes.Status404NotFound)
+        .Produces(StatusCodes.Status409Conflict);
+
+        group.MapPost("/{id:guid}/dismiss", async (
+            Guid id,
+            HttpContext httpContext,
+            TicketingDbContext db,
+            CancellationToken ct) =>
+        {
+            var currentUserId = httpContext.User.GetUserId();
+            if (!currentUserId.HasValue)
+            {
+                return Results.Unauthorized();
+            }
+
+            var booking = await db.Bookings
+                .Include(b => b.Event)
+                .Include(b => b.TicketPasses)
+                .FirstOrDefaultAsync(b => b.Id == id, ct);
+
+            if (booking is null)
+            {
+                return Results.NotFound(new { error = $"Không tìm thấy đơn đặt vé với ID '{id}'." });
+            }
+
+            if (booking.UserId != currentUserId.Value)
+            {
+                return Results.Json(
+                    new { error = "Bạn chỉ có quyền xóa thông báo đơn thuộc tài khoản của mình." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            if (!IsDismissibleForUser(booking, now))
+            {
+                return Results.Conflict(new
+                {
+                    error = "Chỉ có thể xóa thông báo đối với đơn đã hủy, hết hạn giữ vé, bị từ chối hoặc sự kiện đã qua/vé đã soát hết."
+                });
+            }
+
+            if (!booking.HiddenByUserAt.HasValue)
+            {
+                booking.HiddenByUserAt = now;
+                await db.SaveChangesAsync(ct);
+            }
+
+            return Results.Ok(new DismissBookingsResponse(1, "Đã xóa thông báo đơn khỏi danh sách Vé của tôi."));
+        })
+        .WithName("DismissMyBooking")
+        .WithSummary("Ẩn một thông báo đơn cũ / đã kết thúc khỏi danh sách Vé của tôi (vẫn giữ lịch sử đối soát)")
+        .Produces<DismissBookingsResponse>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status403Forbidden)
+        .Produces(StatusCodes.Status404NotFound)
+        .Produces(StatusCodes.Status409Conflict);
+
+        group.MapPost("/dismiss-completed", async (
+            HttpContext httpContext,
+            TicketingDbContext db,
+            CancellationToken ct) =>
+        {
+            var currentUserId = httpContext.User.GetUserId();
+            if (!currentUserId.HasValue)
+            {
+                return Results.Unauthorized();
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            var candidates = await db.Bookings
+                .Include(b => b.Event)
+                .Include(b => b.TicketPasses)
+                .Where(b => b.UserId == currentUserId.Value && b.HiddenByUserAt == null)
+                .ToListAsync(ct);
+
+            var eligible = candidates.Where(b => IsDismissibleForUser(b, now)).ToList();
+            if (eligible.Count == 0)
+            {
+                return Results.Ok(new DismissBookingsResponse(0, "Không có thông báo cũ nào cần xóa."));
+            }
+
+            foreach (var item in eligible)
+            {
+                item.HiddenByUserAt = now;
+            }
+
+            await db.SaveChangesAsync(ct);
+
+            return Results.Ok(new DismissBookingsResponse(
+                eligible.Count,
+                $"Đã xóa {eligible.Count} thông báo đơn cũ khỏi danh sách Vé của tôi."));
+        })
+        .WithName("DismissCompletedBookings")
+        .WithSummary("Xóa tất cả thông báo đơn cũ (đã hủy, hết hạn, bị từ chối, sự kiện đã qua) khỏi danh sách Vé của tôi")
+        .Produces<DismissBookingsResponse>(StatusCodes.Status200OK);
+
         return app;
+    }
+
+    private static bool IsDismissibleForUser(Booking booking, DateTimeOffset now)
+    {
+        if (booking.Status is BookingStatus.Expired or BookingStatus.Rejected or BookingStatus.Cancelled)
+        {
+            return true;
+        }
+
+        if (booking.Status == BookingStatus.Confirmed)
+        {
+            var eventEnded = booking.Event is not null && booking.Event.EventDate < now;
+            var allPassesUsed = booking.TicketPasses.Count > 0 &&
+                                booking.TicketPasses.All(p => p.CheckedInAt.HasValue || p.IsVoided);
+            return eventEnded || allPassesUsed;
+        }
+
+        return false;
     }
 
     private sealed record CancelResult(bool IsNotFound, BookingStatus? ConflictStatus, Booking? Booking)

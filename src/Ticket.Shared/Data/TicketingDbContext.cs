@@ -69,6 +69,7 @@ public class TicketingDbContext(DbContextOptions<TicketingDbContext> options)
             entity.Property(b => b.TotalAmount).HasPrecision(18, 2);
             entity.Property(b => b.PaymentCode).HasMaxLength(16);
             entity.HasIndex(b => b.UserId);
+            entity.HasIndex(b => new { b.UserId, b.HiddenByUserAt });
             entity.HasIndex(b => b.Status);
             entity.HasIndex(b => b.CorrelationId);
             entity.HasIndex(b => new { b.Status, b.PaymentExpiresAt });

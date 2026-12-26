@@ -1640,4 +1640,70 @@ a:hover {
   background: #ffffff;
 }
 
+/* Booking Status Event Showcase & Refund Panel */
+.et-booking-event-hero {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  background: var(--et-surface-subtle);
+  border: 1px solid var(--et-border);
+  border-radius: 14px;
+  padding: 1rem;
+}
+
+.et-booking-event-thumb {
+  width: 248px;
+  aspect-ratio: 2 / 1;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--et-border);
+  background: #e2e8f0;
+  flex-shrink: 0;
+  display: block;
+}
+
+.et-booking-event-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.et-ticket-thumb {
+  width: 152px;
+  aspect-ratio: 2 / 1;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--et-border);
+  background: #e2e8f0;
+  flex-shrink: 0;
+  display: block;
+}
+
+.et-ticket-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.et-refund-panel {
+  background: linear-gradient(135deg, #fdf4ff 0%, #faf5ff 50%, #fff7ed 100%);
+  border: 1.5px solid #d8b4fe;
+  border-radius: 16px;
+  padding: 1.35rem;
+}
+
+@media (max-width: 767.98px) {
+  .et-booking-event-hero {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .et-booking-event-thumb,
+  .et-ticket-thumb {
+    width: 100%;
+  }
+}
+
 

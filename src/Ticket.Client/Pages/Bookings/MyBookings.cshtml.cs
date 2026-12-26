@@ -56,11 +56,55 @@ public class MyBookingsModel(TicketApiClient apiClient) : PageModel
         }
         else if (result.Data.Status == "RefundRequired")
         {
-            TempData["SuccessMessage"] = "Đã hủy đơn, trả vé về sự kiện và chuyển sang 'Cần hoàn tiền (RefundRequired)' để Admin đối soát.";
+            TempData["SuccessMessage"] = "Đã hủy đơn, trả vé về sự kiện và chuyển sang 'Cần hoàn tiền (RefundRequired)'. Bấm 'Gửi STK / Theo dõi' để nhập tài khoản nhận tiền.";
         }
         else
         {
             TempData["SuccessMessage"] = "Đã hủy đơn và hoàn trả số lượng vé về sự kiện.";
+        }
+
+        return RedirectToPage(new { status });
+    }
+
+    public async Task<IActionResult> OnPostDismissOneAsync(Guid id, string? status, CancellationToken ct)
+    {
+        var result = await apiClient.DismissBookingAsync(id, ct);
+        if (result.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            TempData["ErrorMessage"] = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
+            return RedirectToPage("/Account/Login");
+        }
+
+        if (!result.IsSuccess)
+        {
+            TempData["ErrorMessage"] = result.ErrorMessage ?? "Không thể xóa thông báo đơn này.";
+        }
+        else
+        {
+            TempData["SuccessMessage"] = result.Data?.Message ?? "Đã xóa thông báo khỏi danh sách Vé của tôi.";
+        }
+
+        return RedirectToPage(new { status });
+    }
+
+    public async Task<IActionResult> OnPostDismissCompletedAsync(string? status, CancellationToken ct)
+    {
+        var result = await apiClient.DismissCompletedBookingsAsync(ct);
+        if (result.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            TempData["ErrorMessage"] = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
+            return RedirectToPage("/Account/Login");
+        }
+
+        if (!result.IsSuccess)
+        {
+            TempData["ErrorMessage"] = result.ErrorMessage ?? "Không thể xóa danh sách thông báo cũ.";
+        }
+        else
+        {
+            TempData["SuccessMessage"] = result.Data?.Message ?? "Đã xóa các thông báo đơn cũ.";
         }
 
         return RedirectToPage(new { status });

@@ -415,4 +415,158 @@ public class PaymentLifecycleTests : IClassFixture<TicketApiFactory>
             await db.SaveChangesAsync();
         }
     }
+
+    [Fact]
+    public async Task SubmitRefundInfo_And_DismissBookingNotifications_WorkSafelyWithoutTouchingAdminOrQuota()
+    {
+        var refundBookingId = Guid.NewGuid();
+        var activeHoldId = Guid.NewGuid();
+        var expiredId = Guid.NewGuid();
+        var rejectedId = Guid.NewGuid();
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            var ev = await db.Events.FirstAsync(e => e.Id == PaidEventId);
+
+            db.Bookings.AddRange(
+                new Booking
+                {
+                    Id = refundBookingId,
+                    EventId = PaidEventId,
+                    UserId = User1Id,
+                    Quantity = 1,
+                    TotalAmount = ev.Price,
+                    Status = BookingStatus.RefundRequired,
+                    PaymentCode = "TNREFUND1",
+                    RejectionReason = "Khách hàng hủy đơn sau khi đã thanh toán — chờ Admin đối soát hoàn tiền.",
+                    CorrelationId = "refund-info-test"
+                },
+                new Booking
+                {
+                    Id = activeHoldId,
+                    EventId = PaidEventId,
+                    UserId = User1Id,
+                    Quantity = 1,
+                    TotalAmount = ev.Price,
+                    Status = BookingStatus.AwaitingPayment,
+                    PaymentCode = "TNHOLD22",
+                    PaymentExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5),
+                    CorrelationId = "active-hold-test"
+                },
+                new Booking
+                {
+                    Id = expiredId,
+                    EventId = PaidEventId,
+                    UserId = User1Id,
+                    Quantity = 1,
+                    TotalAmount = ev.Price,
+                    Status = BookingStatus.Expired,
+                    PaymentCode = "TNEXP33",
+                    RejectionReason = "Hết hạn giữ vé 5 phút.",
+                    CorrelationId = "expired-dismiss-test"
+                },
+                new Booking
+                {
+                    Id = rejectedId,
+                    EventId = PaidEventId,
+                    UserId = User1Id,
+                    Quantity = 1,
+                    TotalAmount = ev.Price,
+                    Status = BookingStatus.Rejected,
+                    RejectionReason = "Không đủ vé.",
+                    CorrelationId = "rejected-dismiss-test"
+                });
+            await db.SaveChangesAsync();
+        }
+
+        try
+        {
+            using var user1Client = await CreateClientForAsync("an.nv@ictu.edu.vn");
+            using var user2Client = await CreateClientForAsync("cuong.lh@ictu.edu.vn");
+            using var adminClient = await CreateClientForAsync("admin@eventticket.local", "Admin@Test2026!");
+
+            // 1. Other user cannot submit refund info or dismiss User1's bookings
+            var otherRefundRes = await user2Client.PostAsJsonAsync(
+                $"/bookings/{refundBookingId}/refund-info",
+                new SubmitRefundInfoRequest("VCB", "0123456789", "LE HUNG CUONG"));
+            Assert.Equal(HttpStatusCode.Forbidden, otherRefundRes.StatusCode);
+
+            var otherDismissRes = await user2Client.PostAsync($"/bookings/{expiredId}/dismiss", null);
+            Assert.Equal(HttpStatusCode.Forbidden, otherDismissRes.StatusCode);
+
+            // 2. Non-RefundRequired booking rejects refund-info submission (409)
+            var wrongStateRes = await user1Client.PostAsJsonAsync(
+                $"/bookings/{activeHoldId}/refund-info",
+                new SubmitRefundInfoRequest("VCB", "0123456789", "NGUYEN VAN AN"));
+            Assert.Equal(HttpStatusCode.Conflict, wrongStateRes.StatusCode);
+
+            // 3. Valid customer refund-info submit & update
+            var submitRes = await user1Client.PostAsJsonAsync(
+                $"/bookings/{refundBookingId}/refund-info",
+                new SubmitRefundInfoRequest("Vietcombank", "1029384756", "NGUYEN VAN AN", "Hoàn giúp mình"));
+            Assert.Equal(HttpStatusCode.OK, submitRes.StatusCode);
+            var refundDto = await submitRes.Content.ReadFromJsonAsync<BookingDetailDto>();
+            Assert.NotNull(refundDto);
+            Assert.NotNull(refundDto.Transactions);
+            Assert.Contains(refundDto.Transactions, t => t.Outcome == "RefundAccountInfo" && t.Note!.Contains("1029384756"));
+
+            // Admin payment issues list receives submitted STK info
+            var issues = await adminClient.GetFromJsonAsync<List<BookingDetailDto>>("/admin/payments/issues");
+            Assert.NotNull(issues);
+            var refundIssue = Assert.Single(issues, i => i.Id == refundBookingId);
+            Assert.Contains(refundIssue.Transactions!, t => t.Outcome == "RefundAccountInfo" && t.Note!.Contains("Vietcombank"));
+
+            // 4. Cannot dismiss active AwaitingPayment or RefundRequired booking
+            var dismissActiveRes = await user1Client.PostAsync($"/bookings/{activeHoldId}/dismiss", null);
+            Assert.Equal(HttpStatusCode.Conflict, dismissActiveRes.StatusCode);
+            var dismissRefundRes = await user1Client.PostAsync($"/bookings/{refundBookingId}/dismiss", null);
+            Assert.Equal(HttpStatusCode.Conflict, dismissRefundRes.StatusCode);
+
+            // 5. Dismiss one (Expired) -> hidden from /bookings/mine
+            var dismissOneRes = await user1Client.PostAsync($"/bookings/{expiredId}/dismiss", null);
+            Assert.Equal(HttpStatusCode.OK, dismissOneRes.StatusCode);
+
+            var mineAfterOne = await user1Client.GetFromJsonAsync<List<BookingDetailDto>>("/bookings/mine");
+            Assert.NotNull(mineAfterOne);
+            Assert.DoesNotContain(mineAfterOne, b => b.Id == expiredId);
+            Assert.Contains(mineAfterOne, b => b.Id == rejectedId);
+            Assert.Contains(mineAfterOne, b => b.Id == activeHoldId);
+
+            // Admin resolves refund -> RefundRequired becomes Cancelled -> now dismissible by DismissCompleted!
+            var resolveRes = await adminClient.PostAsJsonAsync(
+                $"/admin/bookings/{refundBookingId}/resolve-refund",
+                new ResolveRefundRequest("Đã chuyển khoản hoàn"));
+            Assert.Equal(HttpStatusCode.OK, resolveRes.StatusCode);
+
+            // 6. Dismiss all completed/old notifications -> hides Rejected & resolved Cancelled while keeping activeHoldId!
+            var dismissAllRes = await user1Client.PostAsync("/bookings/dismiss-completed", null);
+            Assert.Equal(HttpStatusCode.OK, dismissAllRes.StatusCode);
+            var dismissAllBody = await dismissAllRes.Content.ReadFromJsonAsync<DismissBookingsResponse>();
+            Assert.NotNull(dismissAllBody);
+            Assert.True(dismissAllBody.DismissedCount >= 2);
+
+            var mineAfterAll = await user1Client.GetFromJsonAsync<List<BookingDetailDto>>("/bookings/mine");
+            Assert.NotNull(mineAfterAll);
+            Assert.DoesNotContain(mineAfterAll, b => b.Id == rejectedId || b.Id == refundBookingId || b.Id == expiredId);
+            Assert.Contains(mineAfterAll, b => b.Id == activeHoldId);
+
+            // Admin still retains full audit/history visibility!
+            var adminBookings = await adminClient.GetFromJsonAsync<List<BookingDetailDto>>("/admin/bookings");
+            Assert.NotNull(adminBookings);
+            Assert.Contains(adminBookings, b => b.Id == expiredId);
+            Assert.Contains(adminBookings, b => b.Id == rejectedId);
+            Assert.Contains(adminBookings, b => b.Id == refundBookingId);
+        }
+        finally
+        {
+            using var scope = _factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            var toRemove = await db.Bookings
+                .Where(b => b.Id == refundBookingId || b.Id == activeHoldId || b.Id == expiredId || b.Id == rejectedId)
+                .ToListAsync();
+            db.Bookings.RemoveRange(toRemove);
+            await db.SaveChangesAsync();
+        }
+    }
 }

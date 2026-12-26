@@ -207,6 +207,54 @@ public class TicketApiClient(
         }
     }
 
+    public async Task<ApiResult<BookingDetailDto>> SubmitBookingRefundInfoAsync(
+        Guid id,
+        SubmitRefundInfoRequest request,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await httpClient.PostAsJsonAsync(
+                $"bookings/{id}/refund-info",
+                request,
+                ct);
+            return await ReadResponseAsync<BookingDetailDto>(response, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for refund-info booking {BookingId}.", ApiBaseUrl, id);
+            return ApiResult<BookingDetailDto>.Fail($"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
+        }
+    }
+
+    public async Task<ApiResult<DismissBookingsResponse>> DismissBookingAsync(Guid id, CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await httpClient.PostAsync($"bookings/{id}/dismiss", null, ct);
+            return await ReadResponseAsync<DismissBookingsResponse>(response, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for dismiss booking {BookingId}.", ApiBaseUrl, id);
+            return ApiResult<DismissBookingsResponse>.Fail($"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
+        }
+    }
+
+    public async Task<ApiResult<DismissBookingsResponse>> DismissCompletedBookingsAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await httpClient.PostAsync("bookings/dismiss-completed", null, ct);
+            return await ReadResponseAsync<DismissBookingsResponse>(response, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for dismiss-completed bookings.", ApiBaseUrl);
+            return ApiResult<DismissBookingsResponse>.Fail($"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
+        }
+    }
+
     public Task<ApiResult<List<BookingDetailDto>>> GetAdminPaymentIssuesAsync(CancellationToken ct = default) =>
         SendGetAsync<List<BookingDetailDto>>("admin/payments/issues", ct);
 

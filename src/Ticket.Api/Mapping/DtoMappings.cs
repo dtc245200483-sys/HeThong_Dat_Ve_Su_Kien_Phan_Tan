@@ -155,7 +155,10 @@ public static class DtoMappings
             bankInfo,
             canMockPay && booking.Status == BookingStatus.AwaitingPayment,
             tickets,
-            transactions
+            transactions,
+            EventImageCatalog.ResolveFallbackUrl(booking.Event?.ImageUrl, booking.Event?.Category),
+            booking.Event?.Category,
+            booking.HiddenByUserAt
         );
     }
 }

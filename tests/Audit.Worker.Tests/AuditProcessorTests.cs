@@ -15,7 +15,7 @@ public class AuditProcessorTests
     [InlineData("Confirmed", "BookingConfirmed", null)]
     [InlineData("AwaitingPayment", "BookingAwaitingPayment", null)]
     [InlineData("Expired", "BookingExpired", "Hết thời gian giữ vé 5 phút")]
-    [InlineData("RefundRequired", "BookingRefundRequired", "Chuyển thiếu tiền")]
+    [InlineData("RefundRequired", "BookingRefundRequired", "Chuyển thiếu tiền.")]
     [InlineData("Rejected", "BookingRejected", "Hết vé")]
     [InlineData("Cancelled", "BookingCancelled", null)]
     public async Task ProcessAsync_RecordsAuditLogAndProcessedMessage_ForEachOutcomeStatus(
@@ -69,7 +69,8 @@ public class AuditProcessorTests
             Assert.Equal("corr-audit-1", log.CorrelationId);
             if (!string.IsNullOrEmpty(rejectionReason))
             {
-                Assert.Contains(rejectionReason, log.Detail);
+                Assert.Contains(rejectionReason.TrimEnd('.'), log.Detail);
+                Assert.DoesNotContain("..", log.Detail);
             }
 
             var processed = await db.ProcessedMessages.SingleAsync();

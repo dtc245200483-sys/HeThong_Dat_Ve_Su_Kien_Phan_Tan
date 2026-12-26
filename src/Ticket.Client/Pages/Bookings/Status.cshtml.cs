@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Ticket.Client.Services;
 using Ticket.Shared.DTOs;
+using Ticket.Shared.Messaging;
 
 namespace Ticket.Client.Pages.Bookings;
 
@@ -18,6 +19,18 @@ public class StatusModel(TicketApiClient apiClient) : PageModel
 
     [BindProperty(SupportsGet = true)]
     public Guid? Id { get; set; }
+
+    [BindProperty]
+    public string RefundBankName { get; set; } = string.Empty;
+
+    [BindProperty]
+    public string RefundAccountNumber { get; set; } = string.Empty;
+
+    [BindProperty]
+    public string RefundAccountHolder { get; set; } = string.Empty;
+
+    [BindProperty]
+    public string? RefundNote { get; set; }
 
     public async Task<IActionResult> OnGetAsync(CancellationToken ct)
     {
@@ -123,11 +136,85 @@ public class StatusModel(TicketApiClient apiClient) : PageModel
         }
         else if (result.Data.Status == "RefundRequired")
         {
-            TempData["SuccessMessage"] = "Đã hủy đơn, trả vé về sự kiện và chuyển sang trạng thái 'Cần hoàn tiền (RefundRequired)' để Admin đối soát.";
+            TempData["SuccessMessage"] = "Đã hủy đơn, trả vé về sự kiện và chuyển sang trạng thái 'Cần hoàn tiền (RefundRequired)'. Bạn có thể nhập số tài khoản bên dưới để nhận tiền hoàn.";
         }
         else
         {
             TempData["SuccessMessage"] = "Đã hủy đơn và hoàn trả số lượng vé về sự kiện.";
+        }
+
+        return RedirectToPage(new { id });
+    }
+
+    public async Task<IActionResult> OnPostSubmitRefundInfoAsync(Guid id, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(RefundBankName) ||
+            string.IsNullOrWhiteSpace(RefundAccountNumber) ||
+            string.IsNullOrWhiteSpace(RefundAccountHolder))
+        {
+            TempData["ErrorMessage"] = "Vui lòng nhập đầy đủ Tên ngân hàng, Số tài khoản và Tên chủ tài khoản.";
+            return RedirectToPage(new { id });
+        }
+
+        var result = await apiClient.SubmitBookingRefundInfoAsync(
+            id,
+            new SubmitRefundInfoRequest(
+                RefundBankName.Trim(),
+                RefundAccountNumber.Trim(),
+                RefundAccountHolder.Trim(),
+                RefundNote?.Trim()),
+            ct);
+
+        var authRedirect = await AuthSessionHelper.HandleAuthFailureAsync(
+            this,
+            result.StatusCode,
+            Url.Page("/Bookings/Status", new { id }));
+        if (authRedirect is not null)
+        {
+            return authRedirect;
+        }
+
+        if (!result.IsSuccess)
+        {
+            TempData["ErrorMessage"] = result.ErrorMessage ?? "Không thể gửi thông tin tài khoản hoàn tiền.";
+        }
+        else
+        {
+            TempData["SuccessMessage"] = "Đã ghi nhận thông tin tài khoản nhận hoàn tiền. Quản trị viên sẽ kiểm tra và hoàn tiền sớm nhất.";
+        }
+
+        return RedirectToPage(new { id });
+    }
+
+    public async Task<IActionResult> OnPostAdminResolveRefundAsync(Guid id, string? resolvedNote, CancellationToken ct)
+    {
+        if (!User.IsInRole(UserRoles.Admin))
+        {
+            return Forbid();
+        }
+
+        var result = await apiClient.ResolveAdminRefundAsync(
+            id,
+            string.IsNullOrWhiteSpace(resolvedNote) ? "Admin đã đối soát và hoàn tiền xong." : resolvedNote.Trim(),
+            ct);
+
+        var authRedirect = await AuthSessionHelper.HandleAuthFailureAsync(
+            this,
+            result.StatusCode,
+            Url.Page("/Bookings/Status", new { id }),
+            handleForbidden: true);
+        if (authRedirect is not null)
+        {
+            return authRedirect;
+        }
+
+        if (!result.IsSuccess)
+        {
+            TempData["ErrorMessage"] = result.ErrorMessage ?? "Không thể cập nhật trạng thái hoàn tiền.";
+        }
+        else
+        {
+            TempData["SuccessMessage"] = "Đã xác nhận hoàn tiền & đối soát xong cho đơn hàng này.";
         }
 
         return RedirectToPage(new { id });

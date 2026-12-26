@@ -35,6 +35,8 @@ public class Booking
 
     public DateTimeOffset? CancelledAt { get; set; }
 
+    public DateTimeOffset? HiddenByUserAt { get; set; }
+
     public Event? Event { get; set; }
 
     public User? User { get; set; }

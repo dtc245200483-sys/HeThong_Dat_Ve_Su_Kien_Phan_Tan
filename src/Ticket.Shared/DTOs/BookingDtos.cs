@@ -75,7 +75,22 @@ public record BookingDetailDto(
     BankTransferInfoDto? BankInfo = null,
     bool CanMockPay = false,
     List<TicketPassDto>? Tickets = null,
-    List<PaymentTransactionDto>? Transactions = null
+    List<PaymentTransactionDto>? Transactions = null,
+    string? EventImageUrl = null,
+    string? EventCategory = null,
+    DateTimeOffset? HiddenByUserAt = null
+);
+
+public record SubmitRefundInfoRequest(
+    string BankName,
+    string AccountNumber,
+    string AccountHolder,
+    string? Note = null
+);
+
+public record DismissBookingsResponse(
+    int DismissedCount,
+    string Message
 );
 
 public record PaymentWebhookRequest(

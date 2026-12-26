@@ -217,6 +217,9 @@ namespace Ticket.Shared.Data.Migrations
                     b.Property<Guid>("EventId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTimeOffset?>("HiddenByUserAt")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<DateTimeOffset?>("PaidAt")
                         .HasColumnType("datetimeoffset");
 
@@ -271,6 +274,8 @@ namespace Ticket.Shared.Data.Migrations
                     b.HasIndex("UserId", "EventId")
                         .IsUnique()
                         .HasFilter("[Status] = 'Pending'");
+
+                    b.HasIndex("UserId", "HiddenByUserAt");
 
                     b.ToTable("Bookings", (string)null);
                 });
