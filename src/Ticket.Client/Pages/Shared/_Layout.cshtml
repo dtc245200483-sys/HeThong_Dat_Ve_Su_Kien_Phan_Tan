@@ -218,18 +218,49 @@
         @RenderBody()
     </main>
 
-    <footer class="et-footer py-3 mt-auto">
-        <div class="container d-flex flex-wrap justify-content-between align-items-center gap-2">
-            <span>TickNode · Hệ thống vé sự kiện phân tán (Đề tài 03)</span>
-            <div class="d-flex flex-wrap align-items-center gap-3">
-                <a class="text-decoration-none text-muted" asp-page="/Bookings/MyBookings">Vé của tôi</a>
-                <a class="text-decoration-none text-muted" asp-page="/Bookings/Status">Tra cứu đơn</a>
-                @if (isAdmin)
-                {
-                    <a class="text-decoration-none text-muted" asp-page="/System/Index">Giám sát</a>
-                    <a class="text-decoration-none text-muted" asp-page="/Admin/Index">Quản trị</a>
-                }
-                <a class="text-decoration-none text-muted" asp-page="/Privacy">Quy định sử dụng</a>
+    <footer class="et-footer mt-auto">
+        <div class="container py-4 py-md-5">
+            <div class="row g-4">
+                <div class="col-lg-5 col-md-12">
+                    <div class="et-footer-brand mb-2">
+                        <span>Tick</span><span class="et-footer-brand-accent">Node</span>
+                    </div>
+                    <p class="et-footer-desc mb-0">
+                        Nền tảng đặt vé sự kiện trực tuyến. Tra cứu lịch diễn, giữ vé nhanh chóng và theo dõi trạng thái đơn theo thời gian thực.
+                    </p>
+                </div>
+
+                <div class="col-lg-3 col-sm-6">
+                    <h3 class="et-footer-heading">Liên kết nhanh</h3>
+                    <ul class="et-footer-links">
+                        <li><a asp-page="/Index">Khám phá sự kiện</a></li>
+                        <li><a asp-page="/Bookings/MyBookings">Vé của tôi</a></li>
+                        <li><a asp-page="/Bookings/Status">Tra cứu đơn</a></li>
+                        <li><a asp-page="/Privacy">Quy định sử dụng</a></li>
+                        @if (isAdmin)
+                        {
+                            <li><a asp-page="/Admin/Index">Quản trị</a></li>
+                            <li><a asp-page="/System/Index">Giám sát</a></li>
+                        }
+                    </ul>
+                </div>
+
+                <div class="col-lg-4 col-sm-6">
+                    <h3 class="et-footer-heading">Hướng dẫn &amp; Hỗ trợ</h3>
+                    <ul class="et-footer-steps">
+                        <li>1. Chọn sự kiện và số lượng vé phù hợp.</li>
+                        <li>2. Bấm đặt vé để nhận mã theo dõi đơn.</li>
+                        <li>3. Kiểm tra hoặc hủy vé tại mục <strong>Vé của tôi</strong>.</li>
+                    </ul>
+                    <div class="et-footer-contact mt-2">
+                        Hỗ trợ kỹ thuật: <a href="mailto:support@ticknode.local">support@ticknode.local</a>
+                    </div>
+                </div>
+            </div>
+
+            <div class="et-footer-bottom mt-4 pt-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <span>&copy; 2026 TickNode · Hệ thống đặt vé sự kiện</span>
+                <span>Vận hành trên cụm dịch vụ phân tán Docker</span>
             </div>
         </div>
     </footer>

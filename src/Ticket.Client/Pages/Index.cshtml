@@ -64,7 +64,7 @@
 
                                         <p class="tn-hero-desc mb-3">
                                             @(feat.MaxTicketsPerUser > 0
-                                                ? $"Giới hạn tối đa {feat.MaxTicketsPerUser} vé / tài khoản · Xác nhận nhanh qua hàng đợi phân tán."
+                                                ? $"Giới hạn tối đa {feat.MaxTicketsPerUser} vé / tài khoản · Xác nhận vé nhanh chóng sau khi đặt."
                                                 : "Sự kiện hiện đang tạm khóa quyền mua vé mới.")
                                         </p>
 
@@ -139,7 +139,7 @@
                     }
                     else
                     {
-                        <span>Khám phá @Model.TotalCatalogEvents sự kiện tuyển chọn từ Ticketbox &amp; TicketGo trên toàn quốc, đặt vé bất đồng bộ thời gian thực.</span>
+                        <span>Khám phá @Model.TotalCatalogEvents sự kiện nổi bật trên toàn quốc, cập nhật số vé còn lại theo thời gian thực.</span>
                     }
                 </p>
             </div>
@@ -229,10 +229,10 @@
 </section>
 
 <div class="container py-4">
-    <!-- Section 3: Tra sự kiện -->
-    <section class="et-toolbar mb-4 py-3" aria-label="Tra sự kiện">
+    <!-- Section 3: Lọc sự kiện -->
+    <section class="et-toolbar mb-4 py-3" aria-label="Lọc sự kiện">
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pb-2 mb-3 border-bottom">
-            <h2 class="tn-sub-heading mb-0">Tra sự kiện</h2>
+            <h2 class="tn-sub-heading mb-0">Lọc sự kiện</h2>
             <a class="tn-lookup-link" asp-page="/Bookings/Status">Tra cứu đơn đặt vé theo mã &rarr;</a>
         </div>
         <form method="get" class="row g-2 align-items-end">
@@ -240,6 +240,13 @@
             <input type="hidden" name="location" value="@Model.Location" />
 
             <div class="col-lg-3 col-sm-6">
+                <label class="form-label" for="searchKeywordInput">Tìm theo tên</label>
+                <input id="searchKeywordInput" type="text" name="search" value="@Model.Search"
+                       class="form-control form-control-sm"
+                       placeholder="Tên sự kiện, địa điểm..." />
+            </div>
+
+            <div class="col-lg-2 col-sm-6">
                 <label class="form-label" for="priceRangeSelect">Mức giá</label>
                 <select id="priceRangeSelect" name="priceRange" class="form-select form-select-sm">
                     <option value="" selected="@(string.IsNullOrWhiteSpace(Model.PriceRange))">Mọi mức giá</option>
@@ -250,7 +257,7 @@
                 </select>
             </div>
 
-            <div class="col-lg-3 col-sm-6">
+            <div class="col-lg-2 col-sm-6">
                 <label class="form-label" for="sortSelect">Sắp xếp</label>
                 <select id="sortSelect" name="sortBy" class="form-select form-select-sm">
                     <option value="date_asc" selected="@(string.IsNullOrWhiteSpace(Model.SortBy) || Model.SortBy == "date_asc")">Sắp diễn ra</option>
@@ -263,19 +270,25 @@
 
             <div class="col-lg-2 col-sm-6">
                 <label class="form-label" for="fromDateInput">Từ ngày</label>
-                <input id="fromDateInput" type="date" name="fromDate"
-                       value="@(Model.FromDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))"
+                <input id="fromDateInput" type="text" name="fromDate"
+                       value="@Model.FormattedFromDate"
+                       inputmode="numeric" maxlength="10"
+                       placeholder="dd/mm/yyyy"
+                       data-date-dmy
                        class="form-control form-control-sm" />
             </div>
 
             <div class="col-lg-2 col-sm-6">
                 <label class="form-label" for="toDateInput">Đến ngày</label>
-                <input id="toDateInput" type="date" name="toDate"
-                       value="@(Model.ToDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))"
+                <input id="toDateInput" type="text" name="toDate"
+                       value="@Model.FormattedToDate"
+                       inputmode="numeric" maxlength="10"
+                       placeholder="dd/mm/yyyy"
+                       data-date-dmy
                        class="form-control form-control-sm" />
             </div>
 
-            <div class="col-lg-2 col-12 d-flex gap-2 justify-content-lg-end">
+            <div class="col-lg-1 col-12 d-flex gap-2 justify-content-lg-end">
                 <button type="submit" name="p" value="1" class="btn btn-primary btn-sm px-3 flex-grow-1 flex-lg-grow-0">Lọc</button>
                 @if (Model.HasActiveFilters)
                 {
@@ -321,7 +334,7 @@
     {
         <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
             <div class="d-flex flex-wrap align-items-baseline gap-2">
-                <h2 class="tn-sub-heading mb-0">Thông tin sự kiện</h2>
+                <h2 class="tn-sub-heading mb-0">Danh sách sự kiện</h2>
                 <span class="small text-secondary">
                     · Hiển thị <strong>@fromItem–@toItem</strong> trên tổng số <strong>@Model.TotalCount</strong> sự kiện
                 </span>
@@ -470,8 +483,8 @@
                                         <input type="hidden" name="Category" value="@Model.Category" />
                                         <input type="hidden" name="Location" value="@Model.Location" />
                                         <input type="hidden" name="PriceRange" value="@Model.PriceRange" />
-                                        <input type="hidden" name="FromDate" value="@(Model.FromDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))" />
-                                        <input type="hidden" name="ToDate" value="@(Model.ToDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))" />
+                                        <input type="hidden" name="FromDate" value="@Model.FormattedFromDate" />
+                                        <input type="hidden" name="ToDate" value="@Model.FormattedToDate" />
                                         <input type="hidden" name="OnlyAvailable" value="@(Model.OnlyAvailable ? "true" : "false")" />
                                         <input type="hidden" name="SortBy" value="@Model.SortBy" />
                                         <input type="hidden" name="p" value="@Model.CurrentPage" />

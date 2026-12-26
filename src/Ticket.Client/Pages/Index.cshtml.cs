@@ -42,10 +42,15 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
     public string? PriceRange { get; set; }
 
     [BindProperty(SupportsGet = true)]
-    public DateTime? FromDate { get; set; }
+    public string? FromDate { get; set; }
 
     [BindProperty(SupportsGet = true)]
-    public DateTime? ToDate { get; set; }
+    public string? ToDate { get; set; }
+
+    public DateTime? ParsedFromDate => TryParseFilterDate(FromDate);
+    public DateTime? ParsedToDate => TryParseFilterDate(ToDate);
+    public string? FormattedFromDate => ParsedFromDate?.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) ?? FromDate;
+    public string? FormattedToDate => ParsedToDate?.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) ?? ToDate;
 
     [BindProperty(SupportsGet = true)]
     public bool OnlyAvailable { get; set; }
@@ -65,8 +70,8 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
         !string.IsNullOrWhiteSpace(Category) ||
         !string.IsNullOrWhiteSpace(Location) ||
         !string.IsNullOrWhiteSpace(PriceRange) ||
-        FromDate.HasValue ||
-        ToDate.HasValue ||
+        ParsedFromDate.HasValue ||
+        ParsedToDate.HasValue ||
         OnlyAvailable ||
         (!string.IsNullOrWhiteSpace(SortBy) && !string.Equals(SortBy, "date_asc", StringComparison.OrdinalIgnoreCase));
 
@@ -143,10 +148,10 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
             route["location"] = Location.Trim();
         if (!string.IsNullOrWhiteSpace(PriceRange))
             route["priceRange"] = PriceRange.Trim();
-        if (FromDate.HasValue)
-            route["fromDate"] = FromDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        if (ToDate.HasValue)
-            route["toDate"] = ToDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        if (ParsedFromDate.HasValue)
+            route["fromDate"] = ParsedFromDate.Value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+        if (ParsedToDate.HasValue)
+            route["toDate"] = ParsedToDate.Value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
         if (OnlyAvailable)
             route["onlyAvailable"] = "true";
         if (!string.IsNullOrWhiteSpace(SortBy) && !string.Equals(SortBy, "date_asc", StringComparison.OrdinalIgnoreCase))
@@ -163,10 +168,10 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
     {
         var (minPrice, maxPrice) = ResolvePriceBounds(PriceRange);
         var vnOffset = TimeSpan.FromHours(7);
-        DateTimeOffset? fromOffset = FromDate is { Year: >= 1900 and <= 2100 } fd
+        DateTimeOffset? fromOffset = ParsedFromDate is { Year: >= 1900 and <= 2100 } fd
             ? new DateTimeOffset(DateTime.SpecifyKind(fd.Date, DateTimeKind.Unspecified), vnOffset)
             : null;
-        DateTimeOffset? toOffset = ToDate is { Year: >= 1900 and <= 2100 } td
+        DateTimeOffset? toOffset = ParsedToDate is { Year: >= 1900 and <= 2100 } td
             ? new DateTimeOffset(DateTime.SpecifyKind(td.Date, DateTimeKind.Unspecified), vnOffset)
             : null;
 
@@ -287,4 +292,22 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
             "over500" => (500_001m, null),
             _ => (null, null)
         };
+
+    private static DateTime? TryParseFilterDate(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        string[] formats = ["dd/MM/yyyy", "d/M/yyyy", "yyyy-MM-dd"];
+        return DateTime.TryParseExact(
+            raw.Trim(),
+            formats,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.None,
+            out var parsed)
+            ? parsed
+            : null;
+    }
 }

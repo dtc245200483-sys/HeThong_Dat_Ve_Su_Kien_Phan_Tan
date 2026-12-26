@@ -201,7 +201,7 @@ a:hover {
 }
 
 .tn-brand-logo {
-  height: 46px;
+  height: 54px;
   width: auto;
   display: block;
   object-fit: contain;
@@ -209,7 +209,7 @@ a:hover {
 
 @media (max-width: 575.98px) {
   .tn-brand-logo {
-    height: 38px;
+    height: 42px;
   }
 }
 
@@ -453,7 +453,7 @@ a:hover {
 .tn-hero-slide {
   display: grid;
   grid-template-columns: 1.45fr 1fr;
-  min-height: 395px;
+  min-height: 305px;
   background: linear-gradient(135deg, #071238 0%, #0f2568 100%);
 }
 
@@ -462,7 +462,7 @@ a:hover {
   display: block;
   overflow: hidden;
   background-color: #050d2b;
-  height: 395px;
+  height: 305px;
 }
 
 .tn-hero-media img {
@@ -478,7 +478,7 @@ a:hover {
 }
 
 .tn-hero-info {
-  padding: 1.75rem 2.75rem 1.75rem 1.85rem;
+  padding: 1.25rem 2.25rem 1.25rem 1.5rem;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -678,12 +678,12 @@ a:hover {
   background: var(--et-surface-subtle);
   border: 1px solid var(--et-border);
   border-radius: var(--et-radius-md);
-  padding: 0.55rem 0.95rem;
-  min-width: 118px;
+  padding: 0.38rem 0.78rem;
+  min-width: 102px;
 }
 
 .et-stat-val {
-  font-size: 1.15rem;
+  font-size: 1.02rem;
   font-weight: 700;
   color: var(--et-text);
   line-height: 1.2;
@@ -1101,10 +1101,64 @@ a:hover {
 }
 
 .et-footer {
-  background: #ffffff;
-  border-top: 1px solid var(--et-border);
-  color: var(--et-text-muted);
-  font-size: 0.84rem;
+  background: linear-gradient(90deg, #071238 0%, #0f2568 55%, #23206f 100%);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 0.86rem;
+}
+
+.et-footer-brand {
+  font-size: 1.3rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.et-footer-brand-accent {
+  color: var(--tn-orange);
+}
+
+.et-footer-desc {
+  max-width: 380px;
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.et-footer-heading {
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #ffffff;
+  margin-bottom: 0.75rem;
+}
+
+.et-footer-links,
+.et-footer-steps {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+}
+
+.et-footer-links a,
+.et-footer-contact a {
+  color: rgba(255, 255, 255, 0.82);
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.et-footer-links a:hover,
+.et-footer-contact a:hover {
+  color: #ffffff;
+  text-decoration: underline;
+}
+
+.et-footer-bottom {
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.65);
 }
 
 @media (max-width: 991.98px) {

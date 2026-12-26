@@ -84,7 +84,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 e.preventDefault();
                 pendingForm = form;
                 if (modalMessage) {
-                    modalMessage.textContent = form.getAttribute('data-confirm-message') || 'Bạn có chắc muốn thực hiện thao tác này?';
+                    if (form.hasAttribute('data-details-book-form')) {
+                        const qty = document.getElementById('qtyInput')?.value || '1';
+                        const totalText = document.getElementById('bookingTotalPreview')?.textContent?.trim() || '';
+                        const titleText = document.querySelector('h1.et-page-title')?.textContent?.trim() || 'sự kiện này';
+                        modalMessage.textContent = `Xác nhận đặt ${qty} vé cho "${titleText}" (tạm tính: ${totalText})?`;
+                    } else {
+                        modalMessage.textContent = form.getAttribute('data-confirm-message') || 'Bạn có chắc muốn thực hiện thao tác này?';
+                    }
                 }
                 if (modalConfirmBtn) {
                     modalConfirmBtn.textContent = form.getAttribute('data-confirm-ok') || 'Xác nhận';
@@ -361,7 +368,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             const summary = document.querySelector('[data-details-stock-summary]');
-            if (summary) summary.textContent = `${availableTickets} / ${totalTickets} vé (${ui.ratio}%)`;
+            if (summary) summary.textContent = `Còn ${availableTickets} / ${totalTickets} vé`;
 
             const progress = document.querySelector('[data-details-progress]');
             if (progress) {
@@ -442,7 +449,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         connection.onreconnecting(() => setSignalRState(false, 'Đang nối lại', '#f59e0b'));
         connection.onreconnected(async () => {
-            setSignalRState(true, 'Trực tiếp', '#22c55e');
+            setSignalRState(true, 'Cập nhật trực tiếp', '#22c55e');
             const statusCard = document.getElementById('bookingStatusCard');
             if (statusCard && statusCard.dataset.status === 'Pending' && statusCard.dataset.bookingId) {
                 try {
@@ -461,11 +468,25 @@ document.addEventListener('DOMContentLoaded', () => {
         connection.onclose(() => setSignalRState(false, 'Ngoại tuyến', '#ef4444'));
 
         connection.start()
-            .then(() => setSignalRState(true, 'Trực tiếp', '#22c55e'))
+            .then(() => setSignalRState(true, 'Cập nhật trực tiếp', '#22c55e'))
             .catch(() => setSignalRState(false, 'Ngoại tuyến', '#94a3b8'));
     } else {
         setSignalRState(false, 'Ngoại tuyến', '#94a3b8');
     }
+
+    // 4b. Auto-format dd/mm/yyyy date filter inputs
+    document.querySelectorAll('input[data-date-dmy]').forEach(input => {
+        input.addEventListener('input', () => {
+            const digits = input.value.replace(/\D/g, '').slice(0, 8);
+            if (digits.length >= 5) {
+                input.value = `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+            } else if (digits.length >= 3) {
+                input.value = `${digits.slice(0, 2)}/${digits.slice(2)}`;
+            } else {
+                input.value = digits;
+            }
+        });
+    });
 
     // 5. Admin Create/Edit Event modal controller
     const adminModalEl = document.getElementById('etAdminEventModal');
