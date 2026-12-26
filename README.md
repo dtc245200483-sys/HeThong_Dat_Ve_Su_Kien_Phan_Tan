@@ -27,7 +27,7 @@ Client (Web App) -> Ticket API -> RabbitMQ -> Booking Worker -> SQL Server
    ```
    *(Cập nhật mật khẩu `MSSQL_SA_PASSWORD` và `RABBITMQ_PASS` nếu cần; mật khẩu SA SQL Server yêu cầu tối thiểu 8 ký tự gồm chữ hoa, chữ thường, số và ký tự đặc biệt).*
 
-2. Khởi chạy SQL Server, RabbitMQ, Ticket API và Booking Worker:
+2. Khởi chạy SQL Server, RabbitMQ, Ticket API, Booking Worker và Ticket Client (Web UI):
    ```powershell
    docker compose up --build -d
    ```
@@ -35,6 +35,7 @@ Client (Web App) -> Ticket API -> RabbitMQ -> Booking Worker -> SQL Server
    *(Có thể scale nhiều worker để kiểm tra mô hình Competing Consumers: `docker compose up -d --scale booking-worker=3`)*
 
 3. Kiểm tra các cổng và tình trạng dịch vụ:
+   - **Web Giao diện (`Ticket.Client`)**: `http://localhost:5226`
    - **Swagger API**: `http://localhost:5000/swagger`
    - **API Health Check**: `http://localhost:5000/health`
    - **RabbitMQ Management UI**: `http://localhost:15672` (xem queue `booking.requests` và DLQ `booking.requests.dlq`)
