@@ -79,10 +79,13 @@
                             <span class="et-live-dot" id="etRealtimeDot" style="background: #f59e0b;" aria-hidden="true"></span>
                             <span id="etRealtimeLabel">Đang nối</span>
                         </span>
-                        <a class="et-nav-meta" href="@($"{ApiClient.PublicApiBaseUrl}/swagger")" target="_blank" rel="noopener">
-                            <span class="et-live-dot" aria-hidden="true"></span>
-                            <span>Swagger</span>
-                        </a>
+                        @if (isAdmin)
+                        {
+                            <a class="et-nav-meta" href="@($"{ApiClient.PublicApiBaseUrl}/swagger")" target="_blank" rel="noopener">
+                                <span class="et-live-dot" aria-hidden="true"></span>
+                                <span>Swagger</span>
+                            </a>
+                        }
 
                         @if (isAuthenticated)
                         {
