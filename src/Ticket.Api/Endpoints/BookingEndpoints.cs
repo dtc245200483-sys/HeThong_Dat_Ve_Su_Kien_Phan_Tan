@@ -40,10 +40,20 @@ public static class BookingEndpoints
                 });
             }
 
-            var eventExists = await db.Events.AsNoTracking().AnyAsync(e => e.Id == request.EventId, ct);
-            if (!eventExists)
+            var targetEvent = await db.Events
+                .AsNoTracking()
+                .Where(e => e.Id == request.EventId)
+                .Select(e => new { e.Id, e.IsOpen })
+                .FirstOrDefaultAsync(ct);
+
+            if (targetEvent is null)
             {
                 return Results.NotFound(new { error = $"Không tìm thấy sự kiện với ID '{request.EventId}'." });
+            }
+
+            if (!targetEvent.IsOpen)
+            {
+                return Results.Conflict(new { error = "Sự kiện hiện đang tạm đóng bán vé." });
             }
 
             var userExists = await db.Users.AsNoTracking().AnyAsync(u => u.Id == request.UserId, ct);

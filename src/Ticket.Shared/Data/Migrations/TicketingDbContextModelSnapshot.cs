@@ -149,6 +149,15 @@ namespace Ticket.Shared.Data.Migrations
                     b.Property<DateTimeOffset>("EventDate")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("ImageUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<bool>("IsOpen")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
                     b.Property<decimal>("Price")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
@@ -173,6 +182,12 @@ namespace Ticket.Shared.Data.Migrations
                         .HasColumnType("nvarchar(200)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("Category");
+
+                    b.HasIndex("EventDate");
+
+                    b.HasIndex("IsOpen");
 
                     b.ToTable("Events", (string)null);
                 });

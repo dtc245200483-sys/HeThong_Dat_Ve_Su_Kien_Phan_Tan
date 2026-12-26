@@ -23,6 +23,11 @@ public class TicketingDbContext(DbContextOptions<TicketingDbContext> options) : 
             entity.Property(e => e.Title).IsRequired();
             entity.Property(e => e.Venue).IsRequired();
             entity.Property(e => e.Price).HasPrecision(18, 2);
+            entity.Property(e => e.ImageUrl).HasMaxLength(500);
+            entity.Property(e => e.IsOpen).HasDefaultValue(true);
+            entity.HasIndex(e => e.EventDate);
+            entity.HasIndex(e => e.Category);
+            entity.HasIndex(e => e.IsOpen);
 
             if (Database.IsSqlServer())
             {

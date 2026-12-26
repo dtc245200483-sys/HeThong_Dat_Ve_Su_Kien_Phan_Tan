@@ -26,6 +26,11 @@ public class Event
 
     public decimal Price { get; set; }
 
+    [MaxLength(500)]
+    public string? ImageUrl { get; set; }
+
+    public bool IsOpen { get; set; } = true;
+
     public byte[] RowVersion { get; set; } = [];
 
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;

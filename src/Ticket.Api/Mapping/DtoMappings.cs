@@ -1,5 +1,6 @@
 using Ticket.Shared.DTOs;
 using Ticket.Shared.Entities;
+using Ticket.Shared.Messaging;
 
 namespace Ticket.Api.Mapping;
 
@@ -14,7 +15,9 @@ public static class DtoMappings
             ev.Category,
             ev.TotalTickets,
             ev.AvailableTickets,
-            ev.Price
+            ev.Price,
+            EventImageCatalog.ResolveFallbackUrl(ev.ImageUrl, ev.Category),
+            ev.IsOpen
         );
 
     public static EventDetailDto ToDetailDto(this Event ev) =>
@@ -28,7 +31,9 @@ public static class DtoMappings
             ev.TotalTickets,
             ev.AvailableTickets,
             ev.Price,
-            ev.CreatedAt
+            ev.CreatedAt,
+            EventImageCatalog.ResolveFallbackUrl(ev.ImageUrl, ev.Category),
+            ev.IsOpen
         );
 
     public static UserSummaryDto ToSummaryDto(this User user) =>

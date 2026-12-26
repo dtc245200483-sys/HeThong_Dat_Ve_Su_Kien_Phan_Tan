@@ -208,6 +208,88 @@ public class BookingProcessorTests
     }
 
     [Fact]
+    public async Task ProcessAsync_RejectsWithoutDecrementingTickets_WhenEventIsClosed()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"closed_evt_{Guid.NewGuid():N}.db");
+        try
+        {
+            await using var services = new ServiceCollection()
+                .AddDbContext<TicketingDbContext>(opt => opt.UseSqlite($"Data Source={dbPath}"))
+                .BuildServiceProvider();
+
+            var eventId = Guid.NewGuid();
+            var userId = Guid.NewGuid();
+            var bookingId = Guid.NewGuid();
+
+            using (var scope = services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+                await db.Database.EnsureCreatedAsync();
+
+                db.Users.Add(new User
+                {
+                    Id = userId,
+                    FullName = "Closed Tester",
+                    Email = "closed@ictu.edu.vn"
+                });
+
+                db.Events.Add(new Event
+                {
+                    Id = eventId,
+                    Title = "Closed Worker Event",
+                    Venue = "Hà Nội",
+                    EventDate = DateTimeOffset.UtcNow.AddDays(5),
+                    Category = "Concert",
+                    TotalTickets = 10,
+                    AvailableTickets = 10,
+                    Price = 200000,
+                    IsOpen = false
+                });
+
+                db.Bookings.Add(new BookingEntity
+                {
+                    Id = bookingId,
+                    EventId = eventId,
+                    UserId = userId,
+                    Quantity = 2,
+                    Status = BookingStatus.Pending,
+                    CorrelationId = "closed-worker-1"
+                });
+
+                await db.SaveChangesAsync();
+            }
+
+            var processor = new BookingProcessor(
+                services.GetRequiredService<IServiceScopeFactory>(),
+                NullLogger<BookingProcessor>.Instance);
+
+            var outcome = await processor.ProcessAsync(new BookingRequestedEvent(
+                Guid.NewGuid(), bookingId, eventId, userId, 2, "closed-worker-1", DateTimeOffset.UtcNow));
+
+            Assert.Equal(BookingProcessOutcome.Rejected, outcome);
+
+            using (var scope = services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+                var ev = await db.Events.FirstAsync(e => e.Id == eventId);
+                var booking = await db.Bookings.FirstAsync(b => b.Id == bookingId);
+
+                Assert.Equal(10, ev.AvailableTickets);
+                Assert.Equal(BookingStatus.Rejected, booking.Status);
+                Assert.Contains("đóng bán", booking.RejectionReason, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(dbPath))
+            {
+                File.Delete(dbPath);
+            }
+        }
+    }
+
+    [Fact]
     public async Task ProcessAsync_AllowsOnlyOneWinner_WhenTwoBookingsCompeteForLastTicket()
     {
         var dbPath = Path.Combine(Path.GetTempPath(), $"ticketing_race_{Guid.NewGuid():N}.db");

@@ -110,7 +110,7 @@ public class BookingProcessor(
                 else
                 {
                     var affectedRows = await db.Events
-                        .Where(e => e.Id == message.EventId && e.AvailableTickets >= message.Quantity)
+                        .Where(e => e.Id == message.EventId && e.IsOpen && e.AvailableTickets >= message.Quantity)
                         .ExecuteUpdateAsync(setters => setters.SetProperty(
                             e => e.AvailableTickets,
                             e => e.AvailableTickets - message.Quantity), cancellationToken);
@@ -124,8 +124,16 @@ public class BookingProcessor(
                     }
                     else
                     {
+                        var isStillOpen = await db.Events
+                            .AsNoTracking()
+                            .Where(e => e.Id == message.EventId)
+                            .Select(e => (bool?)e.IsOpen)
+                            .FirstOrDefaultAsync(cancellationToken);
+
                         booking.Status = BookingStatus.Rejected;
-                        booking.RejectionReason = $"Không đủ vé khả dụng cho sự kiện (yêu cầu {message.Quantity} vé).";
+                        booking.RejectionReason = isStillOpen == false
+                            ? "Sự kiện đã tạm đóng bán vé."
+                            : $"Không đủ vé khả dụng cho sự kiện (yêu cầu {message.Quantity} vé).";
                         booking.ProcessedAt = now;
                         outcome = BookingProcessOutcome.Rejected;
                     }

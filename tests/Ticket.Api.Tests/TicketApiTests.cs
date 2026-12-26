@@ -76,7 +76,9 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
     {
         var events = await _client.GetFromJsonAsync<List<EventSummaryDto>>("/events");
         Assert.NotNull(events);
-        Assert.Equal(5, events.Count);
+        var seeded = events.Where(e => e.Id.ToString().StartsWith("22222222-", StringComparison.OrdinalIgnoreCase)).ToList();
+        Assert.Equal(20, seeded.Count);
+        Assert.All(seeded, e => Assert.StartsWith("/images/events/", e.ImageUrl));
 
         var filtered = await _client.GetFromJsonAsync<List<EventSummaryDto>>("/events?search=Acoustic");
         Assert.NotNull(filtered);
@@ -454,6 +456,75 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
 
         public Task<DlqReplayResponse> ReplayDlqAsync(string queueName, int maxMessages = 20, CancellationToken ct = default) =>
             throw new TimeoutException("Simulated RabbitMQ outage during replay");
+    }
+
+    [Fact]
+    public async Task CreateBooking_Returns409Conflict_WhenEventIsClosed()
+    {
+        var closedEventId = Guid.NewGuid();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            db.Events.Add(new Event
+            {
+                Id = closedEventId,
+                Title = "Closed Event",
+                Venue = "Hà Nội",
+                EventDate = DateTimeOffset.UtcNow.AddDays(5),
+                Category = "Concert",
+                TotalTickets = 10,
+                AvailableTickets = 10,
+                Price = 100000,
+                IsOpen = false
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var response = await _client.PostAsJsonAsync(
+            "/bookings",
+            new CreateBookingRequest(closedEventId, SampleUserId, 1));
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task CancelBooking_SucceedsAndRestoresTickets_EvenWhenEventIsClosed()
+    {
+        var closedEventId = Guid.NewGuid();
+        var bookingId = Guid.NewGuid();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            db.Events.Add(new Event
+            {
+                Id = closedEventId,
+                Title = "Closed But Cancellable",
+                Venue = "Hà Nội",
+                EventDate = DateTimeOffset.UtcNow.AddDays(5),
+                Category = "Concert",
+                TotalTickets = 10,
+                AvailableTickets = 8,
+                Price = 100000,
+                IsOpen = false
+            });
+            db.Bookings.Add(new Booking
+            {
+                Id = bookingId,
+                EventId = closedEventId,
+                UserId = SampleUserId,
+                Quantity = 2,
+                Status = BookingStatus.Confirmed,
+                CorrelationId = "closed-cancel-1"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var cancelRes = await _client.PostAsync($"/bookings/{bookingId}/cancel", null);
+        Assert.Equal(HttpStatusCode.OK, cancelRes.StatusCode);
+
+        var updated = await _client.GetFromJsonAsync<EventDetailDto>($"/events/{closedEventId}");
+        Assert.NotNull(updated);
+        Assert.Equal(10, updated.AvailableTickets);
     }
 }
 
