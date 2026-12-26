@@ -40,6 +40,12 @@ public class DetailsModel(TicketApiClient apiClient) : PageModel
             return RedirectToPage("/Account/Login", new { returnUrl = Url.Page("/Events/Details", new { id }) });
         }
 
+        if (!ModelState.IsValid || Quantity < 1)
+        {
+            TempData["ErrorMessage"] = "Số lượng vé phải là số nguyên dương từ 1 trở lên.";
+            return RedirectToPage(new { id });
+        }
+
         var result = await apiClient.CreateBookingAsync(
             new CreateBookingRequest(id, null, Quantity), ct);
 

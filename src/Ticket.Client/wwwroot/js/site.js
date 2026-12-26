@@ -77,30 +77,40 @@ document.addEventListener('DOMContentLoaded', () => {
     const totalEl = document.getElementById('bookingTotalPreview');
     const getMaxQty = () => qtyInput ? Number(qtyInput.getAttribute('max') || '10') : 10;
 
-    const updateTotal = () => {
+    const updateTotal = (clampInput = false) => {
         if (!qtyInput || !totalEl) return;
         const maxQty = getMaxQty();
         const unitPrice = Number(totalEl.getAttribute('data-unit-price') || '0');
-        const qty = Math.max(1, Math.min(maxQty, Number(qtyInput.value || '1')));
-        qtyInput.value = String(qty);
-        totalEl.textContent = unitPrice <= 0
-            ? 'Miễn phí'
-            : (unitPrice * qty).toLocaleString('vi-VN') + ' đ';
+        const parsed = Number(qtyInput.value);
+        const isPositiveInt = Number.isInteger(parsed) && parsed >= 1;
+        const clamped = Number.isFinite(parsed)
+            ? Math.max(1, Math.min(maxQty, Math.floor(parsed)))
+            : 1;
+        if (clampInput) {
+            qtyInput.value = String(clamped);
+        }
+        const qtyForTotal = isPositiveInt ? Math.min(maxQty, parsed) : 0;
+        totalEl.textContent = !isPositiveInt
+            ? 'Số lượng không hợp lệ'
+            : unitPrice <= 0
+                ? 'Miễn phí'
+                : (unitPrice * qtyForTotal).toLocaleString('vi-VN') + ' đ';
     };
 
     document.querySelectorAll('[data-qty-step]').forEach((btn) => {
         btn.addEventListener('click', () => {
             if (!qtyInput) return;
             const delta = Number(btn.getAttribute('data-qty-step') || '0');
-            const current = Number(qtyInput.value || '1');
+            const parsed = Number(qtyInput.value);
+            const current = Number.isFinite(parsed) && parsed >= 1 ? Math.floor(parsed) : 1;
             qtyInput.value = String(Math.max(1, Math.min(getMaxQty(), current + delta)));
-            updateTotal();
+            updateTotal(true);
         });
     });
 
     if (qtyInput) {
-        qtyInput.addEventListener('input', updateTotal);
-        updateTotal();
+        qtyInput.addEventListener('input', () => updateTotal(false));
+        updateTotal(false);
     }
 
     // 4. SignalR realtime updates for Inventory & Booking Status

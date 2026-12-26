@@ -1,20 +1,27 @@
-@page
+@page "{statusCode:int?}"
 @model ErrorModel
 @{
-    ViewData["Title"] = "Đã xảy ra lỗi";
+    var isNotFound = Model.OriginalStatusCode == 404;
+    ViewData["Title"] = isNotFound ? "Không tìm thấy trang (404)" : "Đã xảy ra lỗi";
 }
 
 <section class="et-page-header">
     <div class="container">
-        <h1 class="et-page-title mb-0">Đã xảy ra lỗi xử lý</h1>
+        <h1 class="et-page-title mb-0">
+            @(isNotFound ? "Không tìm thấy trang (404)" : $"Đã xảy ra lỗi xử lý{(Model.OriginalStatusCode is int code ? $" ({code})" : "")}")
+        </h1>
     </div>
 </section>
 
 <div class="container py-4">
     <div class="et-surface et-empty-state mx-auto" style="max-width: 560px;">
-        <h2 class="h4 fw-bold mb-2">Yêu cầu chưa thể hoàn tất</h2>
+        <h2 class="h4 fw-bold mb-2">
+            @(isNotFound ? "Đường dẫn không tồn tại hoặc mã chưa hợp lệ" : "Yêu cầu chưa thể hoàn tất")
+        </h2>
         <p class="text-secondary mb-3">
-            Vui lòng thử tải lại trang hoặc quay về danh sách sự kiện để tiếp tục.
+            @(isNotFound
+                ? "Liên kết bạn vừa mở không đúng định dạng hoặc trang đã được chuyển sang địa chỉ khác."
+                : "Vui lòng thử tải lại trang hoặc quay về danh sách sự kiện để tiếp tục.")
         </p>
 
         @if (Model.ShowRequestId)
@@ -24,6 +31,9 @@
             </div>
         }
 
-        <a class="btn btn-primary px-4" asp-page="/Index">Về trang chủ</a>
+        <div class="d-flex justify-content-center gap-2 flex-wrap">
+            <a class="btn btn-primary px-4" asp-page="/Index">Về trang chủ</a>
+            <a class="btn btn-outline-secondary px-3" asp-page="/Bookings/Status">Tra cứu đơn</a>
+        </div>
     </div>
 </div>

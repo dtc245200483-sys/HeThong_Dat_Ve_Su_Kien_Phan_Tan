@@ -153,25 +153,25 @@
                 <div class="small text-muted">Thêm mới, chỉnh sửa thông tin và đóng/mở bán vé tức thời via SignalR</div>
             </div>
 
-            <div class="d-flex flex-wrap gap-2">
-                <form method="get" class="d-flex flex-wrap gap-2 flex-grow-1">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <form method="get" class="d-flex flex-wrap flex-sm-nowrap align-items-center gap-2">
                     <input type="hidden" name="bookingStatus" value="@Model.BookingStatus" />
                     <input type="hidden" name="bookingEventId" value="@Model.BookingEventId" />
                     <input type="hidden" name="bookingSearch" value="@Model.BookingSearch" />
                     <input type="text" name="eventSearch" value="@Model.EventSearch"
-                           class="form-control form-control-sm flex-grow-1" style="min-width: 180px;"
+                           class="form-control form-control-sm" style="width: min(240px, 100%);"
                            placeholder="Tìm tên, địa điểm sự kiện..." aria-label="Tìm kiếm sự kiện quản trị" />
-                    <button type="submit" class="btn btn-outline-primary btn-sm">Tìm</button>
+                    <button type="submit" class="btn btn-outline-primary btn-sm text-nowrap flex-shrink-0">Tìm</button>
                     @if (!string.IsNullOrWhiteSpace(Model.EventSearch))
                     {
-                        <a class="btn btn-outline-secondary btn-sm"
+                        <a class="btn btn-outline-secondary btn-sm text-nowrap flex-shrink-0"
                            asp-page="/Admin/Index"
                            asp-route-bookingStatus="@Model.BookingStatus"
                            asp-route-bookingEventId="@Model.BookingEventId"
                            asp-route-bookingSearch="@Model.BookingSearch">Xóa lọc</a>
                     }
                 </form>
-                <button type="button" class="btn btn-primary btn-sm px-3" data-admin-open-create>+ Thêm sự kiện</button>
+                <button type="button" class="btn btn-primary btn-sm px-3 text-nowrap flex-shrink-0" data-admin-open-create>+ Thêm sự kiện</button>
             </div>
         </div>
 

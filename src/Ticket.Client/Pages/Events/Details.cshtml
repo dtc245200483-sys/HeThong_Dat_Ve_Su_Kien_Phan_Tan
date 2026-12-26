@@ -200,7 +200,7 @@ else if (Model.Event is not null)
                                 </label>
                                 <div class="et-qty-stepper">
                                     <button type="button" class="et-qty-btn" data-qty-step="-1" aria-label="Giảm số lượng">−</button>
-                                    <input id="qtyInput" asp-for="Quantity" type="number" min="1" max="@maxSelectable" class="form-control" />
+                                    <input id="qtyInput" asp-for="Quantity" type="number" min="1" max="@maxSelectable" step="1" required class="form-control" />
                                     <button type="button" class="et-qty-btn" data-qty-step="1" aria-label="Tăng số lượng">+</button>
                                 </div>
                             </div>

@@ -14,16 +14,29 @@ public class StatusModel(TicketApiClient apiClient) : PageModel
 {
     public BookingDetailDto? Booking { get; private set; }
     public string? ErrorNotice { get; private set; }
+    public string? LookupQuery { get; private set; }
 
     [BindProperty(SupportsGet = true)]
     public Guid? Id { get; set; }
 
     public async Task<IActionResult> OnGetAsync(CancellationToken ct)
     {
+        var rawId = Request.Query.TryGetValue("id", out var qv)
+            ? qv.ToString().Trim()
+            : RouteData.Values["id"]?.ToString()?.Trim();
+
         if (!Id.HasValue || Id == Guid.Empty)
         {
+            if (!string.IsNullOrWhiteSpace(rawId))
+            {
+                LookupQuery = rawId;
+                ErrorNotice = $"Mã đơn '{rawId}' không đúng định dạng UUID (VD: 3fa85f64-5717-4562-b3fc-2c963f66afa6).";
+            }
+
             return Page();
         }
+
+        LookupQuery = Id.Value.ToString();
 
         var result = await apiClient.GetBookingByIdAsync(Id.Value, ct);
         if (result.StatusCode == HttpStatusCode.Unauthorized)
