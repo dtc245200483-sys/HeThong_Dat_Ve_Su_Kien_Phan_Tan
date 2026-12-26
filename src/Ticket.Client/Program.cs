@@ -1,6 +1,19 @@
+using Serilog;
 using Ticket.Client.Services;
 
+if (args.Contains("--healthcheck", StringComparer.OrdinalIgnoreCase))
+{
+    using var hc = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
+    using var resp = await hc.GetAsync("http://127.0.0.1:8080/health");
+    return resp.IsSuccessStatusCode ? 0 : 1;
+}
+
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Host.UseSerilog((context, configuration) => configuration
+    .ReadFrom.Configuration(context.Configuration)
+    .Enrich.FromLogContext()
+    .WriteTo.Console(outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {SourceContext} {Message:lj}{NewLine}{Exception}"));
 
 var apiBaseUrl = builder.Configuration["TicketApi:BaseUrl"];
 if (string.IsNullOrWhiteSpace(apiBaseUrl))
@@ -30,4 +43,5 @@ app.MapStaticAssets();
 app.MapRazorPages()
    .WithStaticAssets();
 
-app.Run();
+await app.RunAsync();
+return 0;

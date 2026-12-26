@@ -15,6 +15,24 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Ticket.Api.Tests;
 
+public sealed class StubRabbitMqHealthProbe(bool isHealthy = true, string? error = null) : IRabbitMqHealthProbe
+{
+    public Task<RabbitMqHealthResult> CheckAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(new RabbitMqHealthResult(isHealthy, error));
+}
+
+public sealed class StubDlqAdminService : IDlqAdminService
+{
+    public Task<(int BookingDlqCount, int AuditDlqCount, bool Reachable, string? Error)> GetDlqCountsAsync(CancellationToken ct = default) =>
+        Task.FromResult((0, 0, true, (string?)null));
+
+    public Task<List<DlqMessageDto>> PeekDlqAsync(string? queueName = null, int maxMessages = 20, CancellationToken ct = default) =>
+        Task.FromResult(new List<DlqMessageDto>());
+
+    public Task<DlqReplayResponse> ReplayDlqAsync(string queueName, int maxMessages = 20, CancellationToken ct = default) =>
+        Task.FromResult(new DlqReplayResponse(queueName, 0, "OK"));
+}
+
 public class TicketApiFactory : WebApplicationFactory<Program>
 {
     private readonly string _dbName = $"TicketTestDb_{Guid.NewGuid():N}";
@@ -27,9 +45,13 @@ public class TicketApiFactory : WebApplicationFactory<Program>
             services.RemoveAll<DbContextOptions<TicketingDbContext>>();
             services.RemoveAll<IDbContextOptionsConfiguration<TicketingDbContext>>();
             services.RemoveAll<TicketingDbContext>();
+            services.RemoveAll<IRabbitMqHealthProbe>();
+            services.RemoveAll<IDlqAdminService>();
 
             services.AddDbContext<TicketingDbContext>(options =>
                 options.UseInMemoryDatabase(_dbName));
+            services.AddSingleton<IRabbitMqHealthProbe>(new StubRabbitMqHealthProbe(true, null));
+            services.AddSingleton<IDlqAdminService, StubDlqAdminService>();
         });
     }
 }
@@ -256,6 +278,101 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
 
         var body = await response.Content.ReadAsStringAsync();
         Assert.Contains("connectionId", body);
+    }
+
+    [Fact]
+    public async Task SystemOverview_ReturnsDatabaseAuditOutboxAndBookingCounts()
+    {
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                Action = "BookingConfirmed",
+                BookingId = Guid.NewGuid(),
+                EventId = SampleEventId,
+                UserId = SampleUserId,
+                Quantity = 1,
+                Detail = "Audit smoke entry",
+                CorrelationId = "corr-sys-1",
+                OccurredAt = DateTimeOffset.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var response = await _client.GetAsync("/system/overview");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var overview = await response.Content.ReadFromJsonAsync<SystemOverviewDto>();
+        Assert.NotNull(overview);
+        Assert.True(overview.DatabaseHealthy);
+        Assert.True(overview.TotalAuditLogs >= 1);
+    }
+
+    [Fact]
+    public async Task SystemAuditLogs_ReturnsNewestEntriesFirst()
+    {
+        var olderId = Guid.NewGuid();
+        var newerId = Guid.NewGuid();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            db.AuditLogs.AddRange(
+                new AuditLog
+                {
+                    Id = olderId,
+                    Action = "BookingConfirmed",
+                    BookingId = Guid.NewGuid(),
+                    EventId = SampleEventId,
+                    UserId = SampleUserId,
+                    Quantity = 1,
+                    Detail = "Older log",
+                    CorrelationId = "corr-old",
+                    OccurredAt = DateTimeOffset.UtcNow.AddMinutes(-5)
+                },
+                new AuditLog
+                {
+                    Id = newerId,
+                    Action = "BookingCancelled",
+                    BookingId = Guid.NewGuid(),
+                    EventId = SampleEventId,
+                    UserId = SampleUserId,
+                    Quantity = 1,
+                    Detail = "Newer log",
+                    CorrelationId = "corr-new",
+                    OccurredAt = DateTimeOffset.UtcNow
+                });
+            await db.SaveChangesAsync();
+        }
+
+        var logs = await _client.GetFromJsonAsync<List<AuditLogDto>>("/system/audit-logs?take=10");
+        Assert.NotNull(logs);
+        Assert.True(logs.Count >= 2);
+        var newerIndex = logs.FindIndex(l => l.Id == newerId);
+        var olderIndex = logs.FindIndex(l => l.Id == olderId);
+        Assert.True(newerIndex >= 0 && olderIndex > newerIndex);
+    }
+
+    [Fact]
+    public async Task GetHealth_Returns503_WhenRabbitMqIsUnhealthy()
+    {
+        await using var unhealthyFactory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IRabbitMqHealthProbe>();
+                services.AddSingleton<IRabbitMqHealthProbe>(
+                    new StubRabbitMqHealthProbe(false, "Simulated broker down"));
+            });
+        });
+
+        var client = unhealthyFactory.CreateClient();
+        var response = await client.GetAsync("/health");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("Unhealthy", body);
     }
 }
 

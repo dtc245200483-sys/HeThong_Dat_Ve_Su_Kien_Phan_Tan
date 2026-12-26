@@ -103,6 +103,52 @@ public class TicketApiClient(
         }
     }
 
+    public Task<ApiResult<SystemOverviewDto>> GetSystemOverviewAsync(CancellationToken ct = default) =>
+        SendGetAsync<SystemOverviewDto>("system/overview", ct);
+
+    public Task<ApiResult<List<DlqMessageDto>>> GetDlqMessagesAsync(
+        string? queue = null,
+        int take = 20,
+        CancellationToken ct = default)
+    {
+        var path = string.IsNullOrWhiteSpace(queue)
+            ? $"system/dlq?take={take}"
+            : $"system/dlq?queue={Uri.EscapeDataString(queue.Trim())}&take={take}";
+        return SendGetAsync<List<DlqMessageDto>>(path, ct);
+    }
+
+    public async Task<ApiResult<DlqReplayResponse>> ReplayDlqAsync(
+        string queueName,
+        int maxMessages = 20,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await httpClient.PostAsJsonAsync(
+                "system/dlq/replay",
+                new DlqReplayRequest(queueName, maxMessages),
+                ct);
+            return await ReadResponseAsync<DlqReplayResponse>(response, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for DLQ replay.", ApiBaseUrl);
+            return ApiResult<DlqReplayResponse>.Fail(
+                $"Không kết nối được tới Ticket API ({ApiBaseUrl}). Hãy đảm bảo Ticket.Api đang chạy.");
+        }
+    }
+
+    public Task<ApiResult<List<AuditLogDto>>> GetAuditLogsAsync(
+        string? action = null,
+        int take = 50,
+        CancellationToken ct = default)
+    {
+        var path = string.IsNullOrWhiteSpace(action)
+            ? $"system/audit-logs?take={take}"
+            : $"system/audit-logs?action={Uri.EscapeDataString(action.Trim())}&take={take}";
+        return SendGetAsync<List<AuditLogDto>>(path, ct);
+    }
+
     private async Task<ApiResult<T>> SendGetAsync<T>(string path, CancellationToken ct)
     {
         try

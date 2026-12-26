@@ -58,6 +58,12 @@ services:
       Swagger__Enabled: "true"
     ports:
       - "${API_PORT:-5000}:8080"
+    healthcheck:
+      test: ["CMD", "dotnet", "Ticket.Api.dll", "--healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     networks:
       - ticketing-net
 
@@ -133,6 +139,12 @@ services:
       TicketApi__PublicBaseUrl: http://localhost:${API_PORT:-5000}
     ports:
       - "${CLIENT_PORT:-5226}:8080"
+    healthcheck:
+      test: ["CMD", "dotnet", "Ticket.Client.dll", "--healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 15s
     networks:
       - ticketing-net
 

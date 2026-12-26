@@ -48,6 +48,10 @@
                             <a class="nav-link et-nav-pill @(ViewData["ActiveNav"]?.ToString() == "Status" ? "active" : "")"
                                asp-page="/Bookings/Status">Tra cứu đơn</a>
                         </li>
+                        <li class="nav-item">
+                            <a class="nav-link et-nav-pill @(ViewData["ActiveNav"]?.ToString() == "System" ? "active" : "")"
+                               asp-page="/System/Index">Giám sát</a>
+                        </li>
                     </ul>
 
                     <div class="d-flex align-items-center gap-2">
@@ -102,6 +106,7 @@
             <span>EventTicket · Hệ thống đặt vé sự kiện phân tán (Đề tài 03)</span>
             <div class="d-flex align-items-center gap-3">
                 <a class="text-decoration-none text-muted" asp-page="/Bookings/Status">Tra cứu đơn</a>
+                <a class="text-decoration-none text-muted" asp-page="/System/Index">Giám sát</a>
                 <a class="text-decoration-none text-muted" asp-page="/Privacy">Quy định sử dụng</a>
             </div>
         </div>

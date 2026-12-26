@@ -64,4 +64,20 @@ public static class UiFormatters
         var trimmed = value.Trim();
         return trimmed.Length <= length ? trimmed : $"{trimmed[..length]}…";
     }
+
+    public static string GetAuditActionBadgeClass(string action) => action switch
+    {
+        "BookingConfirmed" => "et-status-pill et-status-confirmed",
+        "BookingRejected" => "et-status-pill et-status-rejected",
+        "BookingCancelled" => "et-status-pill et-status-cancelled",
+        _ => "et-status-pill et-status-pending"
+    };
+
+    public static string GetAuditActionLabel(string action) => action switch
+    {
+        "BookingConfirmed" => "Xác nhận vé",
+        "BookingRejected" => "Từ chối vé",
+        "BookingCancelled" => "Hủy & hoàn vé",
+        _ => action
+    };
 }

@@ -1,0 +1,243 @@
+@page
+@namespace Ticket.Client.Pages.SystemMonitor
+@using Ticket.Client.Services
+@using Ticket.Shared.Messaging
+@model Ticket.Client.Pages.SystemMonitor.IndexModel
+@{
+    ViewData["Title"] = "Giám sát hệ thống";
+    ViewData["ActiveNav"] = "System";
+
+    var actions = new[] { "BookingConfirmed", "BookingRejected", "BookingCancelled" };
+}
+
+<section class="et-page-header">
+    <div class="container">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div>
+                <h1 class="et-page-title mb-1">Giám sát hệ thống phân tán</h1>
+                <p class="et-page-sub mb-0">
+                    Theo dõi sức khỏe SQL Server, RabbitMQ, Outbox, Dead-Letter Queue và nhật ký từ Audit.Worker.
+                </p>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <a class="btn btn-outline-primary px-3 py-2" asp-page="/System/Index" asp-route-actionFilter="@Model.ActionFilter">
+                    Làm mới
+                </a>
+                <a class="btn btn-outline-secondary px-3 py-2" asp-page="/Index">&larr; Trang sự kiện</a>
+            </div>
+        </div>
+    </div>
+</section>
+
+<div class="container py-4">
+    @if (!string.IsNullOrWhiteSpace(Model.ConnectionWarning))
+    {
+        <div class="et-alert et-alert-warning mb-4" role="alert">@Model.ConnectionWarning</div>
+    }
+
+    @if (Model.Overview is { } ov)
+    {
+        <div class="row g-3 mb-4">
+            <div class="col-md-3 col-sm-6">
+                <div class="et-surface p-3 h-100">
+                    <div class="et-info-label">SQL Server</div>
+                    <div class="mt-2">
+                        <span class="et-status-pill @(ov.DatabaseHealthy ? "et-status-confirmed" : "et-status-rejected")">
+                            @(ov.DatabaseHealthy ? "Kết nối ổn định" : "Mất kết nối")
+                        </span>
+                    </div>
+                    <div class="small text-muted mt-2">
+                        Tổng đơn: <strong>@ov.TotalBookings</strong> (Chờ: @ov.PendingBookings · OK: @ov.ConfirmedBookings · Hủy: @ov.CancelledBookings)
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-md-3 col-sm-6">
+                <div class="et-surface p-3 h-100">
+                    <div class="et-info-label">RabbitMQ Broker</div>
+                    <div class="mt-2">
+                        <span class="et-status-pill @(ov.RabbitMqHealthy ? "et-status-confirmed" : "et-status-rejected")">
+                            @(ov.RabbitMqHealthy ? "Kết nối ổn định" : "Lỗi kết nối")
+                        </span>
+                    </div>
+                    <div class="small text-muted mt-2">
+                        @(string.IsNullOrWhiteSpace(ov.RabbitMqError) ? "Sẵn sàng định tuyến Outbox & Pub/Sub." : ov.RabbitMqError)
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-md-3 col-sm-6">
+                <div class="et-surface p-3 h-100">
+                    <div class="et-info-label">Outbox Messages</div>
+                    <div class="mt-2 d-flex align-items-baseline gap-2">
+                        <span class="h4 fw-bold mb-0">@ov.PendingOutboxCount</span>
+                        <span class="small text-muted">đang chờ gửi</span>
+                    </div>
+                    <div class="small @(ov.FailedOutboxCount > 0 ? "text-danger fw-semibold" : "text-muted") mt-2">
+                        Thất bại vượt ngưỡng: <strong>@ov.FailedOutboxCount</strong>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-md-3 col-sm-6">
+                <div class="et-surface p-3 h-100">
+                    <div class="et-info-label">Dead-Letter Queue & Audit</div>
+                    <div class="mt-2 d-flex align-items-baseline gap-2">
+                        <span class="h4 fw-bold mb-0 @(ov.BookingDlqCount + ov.AuditDlqCount > 0 ? "text-danger" : "")">
+                            @(ov.BookingDlqCount + ov.AuditDlqCount)
+                        </span>
+                        <span class="small text-muted">message trong DLQ</span>
+                    </div>
+                    <div class="small text-muted mt-2">
+                        Audit.Worker đã ghi: <strong>@ov.TotalAuditLogs</strong> bản ghi
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- Dead-Letter Queue Section -->
+    <section class="et-surface p-4 mb-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3 pb-3 border-bottom">
+            <div>
+                <h2 class="h5 fw-bold mb-1">Hàng đợi lỗi Dead-Letter Queue (DLQ)</h2>
+                <p class="small text-secondary mb-0">
+                    Xem trước message lỗi sau khi vượt số lần retry và đẩy lại vào hàng đợi chính để xử lý bù.
+                </p>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <form method="post" asp-page-handler="Replay">
+                    <input type="hidden" name="queueName" value="@RabbitMqConstants.DeadLetterQueue" />
+                    <input type="hidden" name="actionFilter" value="@Model.ActionFilter" />
+                    <button type="submit" class="btn btn-sm btn-primary"
+                            disabled="@((Model.Overview?.BookingDlqCount ?? 0) == 0 && !Model.DlqMessages.Any(m => m.QueueName == RabbitMqConstants.DeadLetterQueue))">
+                        Replay Booking DLQ (@(Model.Overview?.BookingDlqCount ?? 0))
+                    </button>
+                </form>
+                <form method="post" asp-page-handler="Replay">
+                    <input type="hidden" name="queueName" value="@RabbitMqConstants.AuditDeadLetterQueue" />
+                    <input type="hidden" name="actionFilter" value="@Model.ActionFilter" />
+                    <button type="submit" class="btn btn-sm btn-outline-primary"
+                            disabled="@((Model.Overview?.AuditDlqCount ?? 0) == 0 && !Model.DlqMessages.Any(m => m.QueueName == RabbitMqConstants.AuditDeadLetterQueue))">
+                        Replay Audit DLQ (@(Model.Overview?.AuditDlqCount ?? 0))
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        @if (Model.DlqMessages.Count == 0)
+        {
+            <div class="text-center py-4 text-secondary">
+                Không có message nào đang kẹt trong Dead-Letter Queue.
+            </div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Hàng đợi</th>
+                            <th>Message / Correlation</th>
+                            <th>Retry</th>
+                            <th>Lỗi gần nhất</th>
+                            <th>Payload</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var msg in Model.DlqMessages)
+                        {
+                            <tr>
+                                <td><span class="mono-id small fw-semibold">@msg.QueueName</span></td>
+                                <td>
+                                    <div class="mono-id small">Msg: @UiFormatters.ShortId(msg.MessageId, 12)</div>
+                                    <div class="d-flex align-items-center gap-1 mt-1">
+                                        <span class="mono-id small text-muted">@UiFormatters.ShortId(msg.CorrelationId, 14)</span>
+                                        @if (!string.IsNullOrWhiteSpace(msg.CorrelationId))
+                                        {
+                                            <button type="button" class="et-copy-btn" data-copy-text="@msg.CorrelationId">Chép</button>
+                                        }
+                                    </div>
+                                </td>
+                                <td><span class="et-status-pill et-status-rejected">@msg.RetryCount</span></td>
+                                <td class="small text-danger" style="max-width: 260px;">@(msg.LastError ?? "—")</td>
+                                <td class="mono-id small text-secondary" style="max-width: 340px; word-break: break-all;">@msg.PayloadPreview</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+
+    <!-- Audit Logs Section -->
+    <section class="et-surface p-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3 pb-3 border-bottom">
+            <div>
+                <h2 class="h5 fw-bold mb-1">Nhật ký sự kiện bất đồng bộ (Audit.Worker)</h2>
+                <p class="small text-secondary mb-0">
+                    Được ghi độc lập qua Pub/Sub fanout <code>@RabbitMqConstants.EventsExchange</code>, bảo vệ chống trùng bằng <code>ProcessedMessages</code>.
+                </p>
+            </div>
+            <div class="et-cat-chips">
+                <a class="et-cat-chip @(string.IsNullOrWhiteSpace(Model.ActionFilter) ? "active" : "")"
+                   asp-page="/System/Index">
+                    Tất cả
+                </a>
+                @foreach (var act in actions)
+                {
+                    <a class="et-cat-chip @(Model.ActionFilter == act ? "active" : "")"
+                       asp-page="/System/Index" asp-route-actionFilter="@act">
+                        @UiFormatters.GetAuditActionLabel(act)
+                    </a>
+                }
+            </div>
+        </div>
+
+        @if (Model.AuditLogs.Count == 0)
+        {
+            <div class="text-center py-4 text-secondary">
+                Chưa có bản ghi Audit nào phù hợp với bộ lọc hiện tại.
+            </div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Thời gian</th>
+                            <th>Sự kiện</th>
+                            <th>Mã đơn</th>
+                            <th>Số vé</th>
+                            <th>Chi tiết</th>
+                            <th>Trace ID</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var log in Model.AuditLogs)
+                        {
+                            <tr>
+                                <td class="small text-muted text-nowrap">@($"{log.OccurredAt.ToLocalTime():HH:mm:ss dd/MM}")</td>
+                                <td><span class="@UiFormatters.GetAuditActionBadgeClass(log.Action)">@UiFormatters.GetAuditActionLabel(log.Action)</span></td>
+                                <td>
+                                    <a class="mono-id small text-decoration-none" asp-page="/Bookings/Status" asp-route-id="@log.BookingId">
+                                        @UiFormatters.ShortId(log.BookingId.ToString(), 12)
+                                    </a>
+                                </td>
+                                <td class="small fw-semibold">@log.Quantity</td>
+                                <td class="small text-secondary">@log.Detail</td>
+                                <td>
+                                    <span class="et-mono-pill">
+                                        <span>@UiFormatters.ShortId(log.CorrelationId, 10)</span>
+                                        <button type="button" class="et-copy-btn" data-copy-text="@log.CorrelationId">Chép</button>
+                                    </span>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+</div>

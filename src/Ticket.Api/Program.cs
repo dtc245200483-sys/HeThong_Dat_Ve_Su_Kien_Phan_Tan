@@ -6,8 +6,21 @@ using Ticket.Shared.Data;
 using Ticket.Shared.Messaging;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi;
+using Serilog;
+
+if (args.Contains("--healthcheck", StringComparer.OrdinalIgnoreCase))
+{
+    using var hc = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
+    using var resp = await hc.GetAsync("http://127.0.0.1:8080/health");
+    return resp.IsSuccessStatusCode ? 0 : 1;
+}
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Host.UseSerilog((context, configuration) => configuration
+    .ReadFrom.Configuration(context.Configuration)
+    .Enrich.FromLogContext()
+    .WriteTo.Console(outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {SourceContext} {CorrelationId} {Message:lj}{NewLine}{Exception}"));
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 if (!builder.Environment.IsEnvironment("Testing") && string.IsNullOrWhiteSpace(connectionString))
@@ -26,6 +39,8 @@ builder.Services.AddDbContext<TicketingDbContext>(options =>
 builder.Services.Configure<RabbitMqOptions>(
     builder.Configuration.GetSection(RabbitMqOptions.SectionName));
 builder.Services.AddSingleton<IRabbitMqPublisher, RabbitMqPublisher>();
+builder.Services.AddSingleton<IRabbitMqHealthProbe, RabbitMqHealthProbe>();
+builder.Services.AddSingleton<IDlqAdminService, RabbitMqDlqAdminService>();
 
 if (builder.Configuration.GetValue("Outbox:Enabled", true) &&
     !builder.Environment.IsEnvironment("Testing"))
@@ -77,33 +92,48 @@ if (app.Configuration.GetValue("Swagger:Enabled", true))
 }
 
 app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
-app.MapGet("/health", async (TicketingDbContext db, CancellationToken ct) =>
+app.MapGet("/health", async (
+    TicketingDbContext db,
+    IRabbitMqHealthProbe rabbitProbe,
+    CancellationToken ct) =>
 {
-    var canConnect = await db.Database.CanConnectAsync(ct);
-    if (!canConnect)
+    var canConnectDb = await db.Database.CanConnectAsync(ct);
+    var rabbitHealth = await rabbitProbe.CheckAsync(ct);
+
+    if (!canConnectDb || !rabbitHealth.IsHealthy)
     {
         return Results.Json(
-            new { status = "Unhealthy", database = "Disconnected" },
+            new
+            {
+                status = "Unhealthy",
+                database = canConnectDb ? "Connected" : "Disconnected",
+                rabbitMq = rabbitHealth.IsHealthy ? "Connected" : $"Disconnected: {rabbitHealth.Error}"
+            },
             statusCode: StatusCodes.Status503ServiceUnavailable);
     }
 
-    var pendingOutbox = await db.OutboxMessages.CountAsync(m => m.PublishedAt == null, ct);
+    var pendingOutbox = await db.OutboxMessages.CountAsync(m => m.PublishedAt == null && !m.IsFailed, ct);
+    var failedOutbox = await db.OutboxMessages.CountAsync(m => m.IsFailed, ct);
     return Results.Ok(new
     {
         status = "Healthy",
         database = "Connected",
-        pendingOutboxMessages = pendingOutbox
+        rabbitMq = "Connected",
+        pendingOutboxMessages = pendingOutbox,
+        failedOutboxMessages = failedOutbox
     });
 })
 .WithTags("Health")
-.WithSummary("Kiểm tra tình trạng kết nối cơ sở dữ liệu và hàng đợi Outbox");
+.WithSummary("Kiểm tra tình trạng kết nối SQL Server, RabbitMQ và hàng đợi Outbox");
 
 app.MapEventEndpoints();
 app.MapUserEndpoints();
 app.MapBookingEndpoints();
+app.MapSystemEndpoints();
 app.MapHub<TicketHub>("/hubs/tickets");
 
-app.Run();
+await app.RunAsync();
+return 0;
 
 static async Task SeedDatabaseWithRetryAsync(WebApplication app)
 {
