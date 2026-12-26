@@ -3,6 +3,7 @@ using System.Net;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Ticket.Client.Services;
 using Ticket.Shared.DTOs;
@@ -92,7 +93,14 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
             return RedirectToPage("/Account/Login", new { returnUrl = Url.Page("/Index", BuildRouteValues()) });
         }
 
-        if (!ModelState.IsValid || quantity < 1)
+        if (eventId == Guid.Empty ||
+            ModelState.GetFieldValidationState(nameof(eventId)) == ModelValidationState.Invalid)
+        {
+            TempData["ErrorMessage"] = "Sự kiện không hợp lệ.";
+            return RedirectToPage(BuildRouteValues());
+        }
+
+        if (ModelState.GetFieldValidationState(nameof(quantity)) == ModelValidationState.Invalid || quantity < 1)
         {
             TempData["ErrorMessage"] = "Số lượng vé phải là số nguyên dương từ 1 trở lên.";
             return RedirectToPage(BuildRouteValues());

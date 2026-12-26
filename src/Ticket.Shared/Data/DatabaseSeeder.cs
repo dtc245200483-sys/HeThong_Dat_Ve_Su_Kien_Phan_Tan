@@ -171,13 +171,24 @@ public static class DatabaseSeeder
             }
         }
 
-        var seeds = new (Guid Id, string FullName, string Email, string Phone, string Role, string Password)[]
+        var seeds = new List<(Guid Id, string FullName, string Email, string Phone, string Role, string Password)>
         {
             (DefaultAdminId, "Quản trị viên Hệ thống", "admin@eventticket.local", "0900000099", UserRoles.Admin, seedOptions.AdminPassword),
             (DemoUser1Id, "Nguyễn Văn An", "an.nv@ictu.edu.vn", "0912345101", UserRoles.Customer, seedOptions.DemoPassword),
             (DemoUser2Id, "Trần Thị Bình", "binh.tt@ictu.edu.vn", "0912345102", UserRoles.Customer, seedOptions.DemoPassword),
             (DemoUser3Id, "Lê Hoàng Cường", "cuong.lh@ictu.edu.vn", "0912345103", UserRoles.Customer, seedOptions.DemoPassword)
         };
+
+        for (var i = 1; i <= 10; i++)
+        {
+            seeds.Add((
+                Guid.Parse($"11111111-1111-1111-1111-1111111112{i:00}"),
+                $"Khách Kiểm Thử {i:00}",
+                $"khach{i:00}@ticknode.local",
+                $"09123452{i:00}",
+                UserRoles.Customer,
+                seedOptions.DemoPassword));
+        }
 
         foreach (var item in seeds)
         {

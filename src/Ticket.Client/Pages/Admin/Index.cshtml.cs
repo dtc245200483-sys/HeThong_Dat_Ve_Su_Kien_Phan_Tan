@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Ticket.Client.Services;
 using Ticket.Shared.DTOs;
@@ -132,7 +133,9 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
 
     public async Task<IActionResult> OnPostUpdatePurchaseLimitAsync(Guid id, int? maxTicketsPerUser, CancellationToken ct)
     {
-        if (!ModelState.IsValid || !maxTicketsPerUser.HasValue || maxTicketsPerUser.Value is < 0 or > 50)
+        if (ModelState.GetFieldValidationState(nameof(maxTicketsPerUser)) == ModelValidationState.Invalid ||
+            !maxTicketsPerUser.HasValue ||
+            maxTicketsPerUser.Value is < 0 or > 50)
         {
             TempData["ErrorMessage"] = "Giới hạn vé mỗi tài khoản phải nằm trong khoảng 0 đến 50 (0 = khóa mua mới).";
             return RedirectToAdmin();
