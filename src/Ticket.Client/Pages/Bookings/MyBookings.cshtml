@@ -91,7 +91,7 @@
                     _ => "is-cancelled"
                 };
 
-                <article class="et-ticket-card">
+                <article class="et-ticket-card" data-booking-card="@b.Id" data-booking-status="@b.Status">
                     <div class="et-ticket-rail @railClass"></div>
 
                     <div class="p-4 flex-grow-1">

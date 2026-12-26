@@ -239,6 +239,24 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
             }
         }
     }
+
+    [Fact]
+    public async Task SignalRHub_NegotiateEndpoint_ReturnsConnectionTokenAndSupportsCorsCredentials()
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/hubs/tickets/negotiate?negotiateVersion=1");
+        request.Headers.Add("Origin", "http://localhost:5226");
+
+        var response = await _client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.TryGetValues("Access-Control-Allow-Origin", out var origins));
+        Assert.Contains("http://localhost:5226", origins);
+        Assert.True(response.Headers.TryGetValues("Access-Control-Allow-Credentials", out var creds));
+        Assert.Contains("true", creds);
+
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("connectionId", body);
+    }
 }
 
 public class OutboxPublisherWorkerTests

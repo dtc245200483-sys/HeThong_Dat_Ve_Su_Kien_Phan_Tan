@@ -13,7 +13,7 @@
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/Ticket.Client.styles.css" asp-append-version="true" />
 </head>
-<body class="d-flex flex-column min-vh-100">
+<body class="d-flex flex-column min-vh-100" data-signalr-hub="@($"{ApiClient.PublicApiBaseUrl}/hubs/tickets")">
     <header class="sticky-top">
         <nav class="navbar navbar-expand-lg navbar-dark et-navbar">
             <div class="container">
@@ -51,6 +51,10 @@
                     </ul>
 
                     <div class="d-flex align-items-center gap-2">
+                        <span class="et-nav-meta" id="etRealtimePill" title="Kết nối SignalR thời gian thực">
+                            <span class="et-live-dot" id="etRealtimeDot" style="background: #f59e0b;" aria-hidden="true"></span>
+                            <span id="etRealtimeLabel">Đang nối</span>
+                        </span>
                         <a class="et-nav-meta" href="@($"{ApiClient.PublicApiBaseUrl}/swagger")" target="_blank" rel="noopener">
                             <span class="et-live-dot" aria-hidden="true"></span>
                             <span>API Swagger</span>
@@ -124,6 +128,7 @@
 
     <script src="~/lib/jquery/dist/jquery.min.js"></script>
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="~/lib/signalr/signalr.min.js"></script>
     <script src="~/js/site.js" asp-append-version="true"></script>
 
     @await RenderSectionAsync("Scripts", required: false)

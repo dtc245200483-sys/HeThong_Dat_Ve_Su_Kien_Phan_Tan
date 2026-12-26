@@ -215,6 +215,7 @@
             if (currentStatus !== 'Pending') return;
 
             const timer = setInterval(async () => {
+                if (window.etSignalRConnected) return;
                 try {
                     const response = await fetch(`?handler=Json&id=${bookingId}`, { cache: 'no-store' });
                     if (!response.ok) return;

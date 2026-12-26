@@ -1,4 +1,5 @@
 using Ticket.Api.Endpoints;
+using Ticket.Api.Hubs;
 using Ticket.Api.Messaging;
 using Ticket.Api.Middleware;
 using Ticket.Shared.Data;
@@ -32,6 +33,13 @@ if (builder.Configuration.GetValue("Outbox:Enabled", true) &&
     builder.Services.AddHostedService<OutboxPublisherWorker>();
 }
 
+if (!builder.Environment.IsEnvironment("Testing"))
+{
+    builder.Services.AddHostedService<RealtimeNotificationWorker>();
+}
+
+builder.Services.AddSignalR();
+
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
@@ -46,9 +54,10 @@ builder.Services.AddSwaggerGen(options =>
 builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy =>
-        policy.AllowAnyOrigin()
+        policy.SetIsOriginAllowed(_ => true)
               .AllowAnyMethod()
-              .AllowAnyHeader());
+              .AllowAnyHeader()
+              .AllowCredentials());
 });
 
 var app = builder.Build();
@@ -92,6 +101,7 @@ app.MapGet("/health", async (TicketingDbContext db, CancellationToken ct) =>
 app.MapEventEndpoints();
 app.MapUserEndpoints();
 app.MapBookingEndpoints();
+app.MapHub<TicketHub>("/hubs/tickets");
 
 app.Run();
 
