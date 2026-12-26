@@ -374,12 +374,97 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
         var body = await response.Content.ReadAsStringAsync();
         Assert.Contains("Unhealthy", body);
     }
+
+    [Fact]
+    public async Task ReplayDlq_Returns503ServiceUnavailable_WhenBrokerUnavailable()
+    {
+        await using var offlineFactory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IDlqAdminService>();
+                services.AddSingleton<IDlqAdminService>(new ThrowingDlqAdminService());
+            });
+        });
+
+        var client = offlineFactory.CreateClient();
+        var response = await client.PostAsJsonAsync(
+            "/system/dlq/replay",
+            new DlqReplayRequest(Ticket.Shared.Messaging.RabbitMqConstants.DeadLetterQueue, 10));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("error", body);
+    }
+
+    [Fact]
+    public async Task RetryFailedOutboxEndpoint_ResetsFailedFlagsForReplay()
+    {
+        var failedId = Guid.NewGuid();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            db.OutboxMessages.Add(new OutboxMessage
+            {
+                Id = failedId,
+                EventType = nameof(Ticket.Shared.Contracts.BookingRequestedEvent),
+                Payload = "{}",
+                CorrelationId = "corr-reset-1",
+                RetryCount = 10,
+                IsFailed = true,
+                LastError = "Previous error"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var response = await _client.PostAsync("/system/outbox/retry-failed", null);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            var msg = await db.OutboxMessages.FirstAsync(m => m.Id == failedId);
+            Assert.False(msg.IsFailed);
+            Assert.Equal(0, msg.RetryCount);
+            Assert.Null(msg.LastError);
+        }
+    }
+
+    [Fact]
+    public void ResolveReplayDestination_RoutesAuditDlqDirectlyToAuditQueue()
+    {
+        var bookingDest = RabbitMqDlqAdminService.ResolveReplayDestination(
+            Ticket.Shared.Messaging.RabbitMqConstants.DeadLetterQueue);
+        Assert.Equal(Ticket.Shared.Messaging.RabbitMqConstants.ExchangeName, bookingDest.Exchange);
+        Assert.Equal(Ticket.Shared.Messaging.RabbitMqConstants.BookingRoutingKey, bookingDest.RoutingKey);
+
+        var auditDest = RabbitMqDlqAdminService.ResolveReplayDestination(
+            Ticket.Shared.Messaging.RabbitMqConstants.AuditDeadLetterQueue);
+        Assert.Equal(string.Empty, auditDest.Exchange);
+        Assert.Equal(Ticket.Shared.Messaging.RabbitMqConstants.AuditQueue, auditDest.RoutingKey);
+    }
+
+    private sealed class ThrowingDlqAdminService : IDlqAdminService
+    {
+        public Task<(int BookingDlqCount, int AuditDlqCount, bool Reachable, string? Error)> GetDlqCountsAsync(CancellationToken ct = default) =>
+            Task.FromResult((0, 0, false, (string?)"Broker down"));
+
+        public Task<List<DlqMessageDto>> PeekDlqAsync(string? queueName = null, int maxMessages = 20, CancellationToken ct = default) =>
+            Task.FromResult(new List<DlqMessageDto>());
+
+        public Task<DlqReplayResponse> ReplayDlqAsync(string queueName, int maxMessages = 20, CancellationToken ct = default) =>
+            throw new TimeoutException("Simulated RabbitMQ outage during replay");
+    }
 }
 
 public class OutboxPublisherWorkerTests
 {
-    private sealed class StubPublisher(bool shouldFail = false, Func<Guid, bool>? failPredicate = null) : IRabbitMqPublisher
+    private sealed class StubPublisher(
+        bool shouldFail = false,
+        Func<Guid, bool>? failPredicate = null,
+        Func<Guid, Exception>? exceptionFactory = null) : IRabbitMqPublisher
     {
+        public List<Guid> AttemptedIds { get; } = [];
         public List<Guid> PublishedIds { get; } = [];
         public List<(string Exchange, string RoutingKey, Guid MessageId)> PublishedDestinations { get; } = [];
 
@@ -391,6 +476,12 @@ public class OutboxPublisherWorkerTests
             string jsonPayload,
             CancellationToken cancellationToken = default)
         {
+            AttemptedIds.Add(messageId);
+            if (exceptionFactory?.Invoke(messageId) is { } customEx)
+            {
+                throw customEx;
+            }
+
             if (shouldFail || (failPredicate?.Invoke(messageId) ?? false))
             {
                 throw new InvalidOperationException("RabbitMQ broker unreachable.");
@@ -605,5 +696,66 @@ public class OutboxPublisherWorkerTests
             d.MessageId == outcomeMsgId
             && d.Exchange == Ticket.Shared.Messaging.RabbitMqConstants.EventsExchange
             && d.RoutingKey == string.Empty);
+    }
+
+    [Fact]
+    public async Task PublishPendingBatchAsync_BreaksBatchWithoutMarkingFailed_WhenTransientBrokerErrorOccurs()
+    {
+        var dbName = $"OutboxTransient_{Guid.NewGuid():N}";
+        var services = new ServiceCollection()
+            .AddDbContext<TicketingDbContext>(opt => opt.UseInMemoryDatabase(dbName))
+            .BuildServiceProvider();
+
+        var firstId = Guid.NewGuid();
+        var secondId = Guid.NewGuid();
+        using (var scope = services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            db.OutboxMessages.AddRange(
+                new OutboxMessage
+                {
+                    Id = firstId,
+                    EventType = nameof(Ticket.Shared.Contracts.BookingRequestedEvent),
+                    Payload = "{}",
+                    CorrelationId = "corr-t1",
+                    CreatedAt = DateTimeOffset.UtcNow.AddSeconds(-5),
+                    RetryCount = 9
+                },
+                new OutboxMessage
+                {
+                    Id = secondId,
+                    EventType = nameof(Ticket.Shared.Contracts.BookingRequestedEvent),
+                    Payload = "{}",
+                    CorrelationId = "corr-t2",
+                    CreatedAt = DateTimeOffset.UtcNow,
+                    RetryCount = 0
+                });
+            await db.SaveChangesAsync();
+        }
+
+        var publisher = new StubPublisher(
+            exceptionFactory: _ => new TimeoutException("Simulated RabbitMQ network timeout"));
+        var worker = new OutboxPublisherWorker(
+            services.GetRequiredService<IServiceScopeFactory>(),
+            publisher,
+            NullLogger<OutboxPublisherWorker>.Instance);
+
+        await Assert.ThrowsAsync<TimeoutException>(() => worker.PublishPendingBatchAsync(CancellationToken.None));
+
+        Assert.Single(publisher.AttemptedIds);
+        Assert.Equal(firstId, publisher.AttemptedIds[0]);
+
+        using (var scope = services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            var first = await db.OutboxMessages.FirstAsync(m => m.Id == firstId);
+            var second = await db.OutboxMessages.FirstAsync(m => m.Id == secondId);
+
+            Assert.False(first.IsFailed);
+            Assert.Null(first.PublishedAt);
+            Assert.Contains("timeout", first.LastError, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(0, second.RetryCount);
+            Assert.False(second.IsFailed);
+        }
     }
 }

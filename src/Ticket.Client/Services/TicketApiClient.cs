@@ -149,6 +149,21 @@ public class TicketApiClient(
         return SendGetAsync<List<AuditLogDto>>(path, ct);
     }
 
+    public async Task<ApiResult<OutboxRetryResponse>> RetryFailedOutboxAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await httpClient.PostAsync("system/outbox/retry-failed", null, ct);
+            return await ReadResponseAsync<OutboxRetryResponse>(response, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for outbox retry.", ApiBaseUrl);
+            return ApiResult<OutboxRetryResponse>.Fail(
+                $"Không kết nối được tới Ticket API ({ApiBaseUrl}). Hãy đảm bảo Ticket.Api đang chạy.");
+        }
+    }
+
     private async Task<ApiResult<T>> SendGetAsync<T>(string path, CancellationToken ct)
     {
         try

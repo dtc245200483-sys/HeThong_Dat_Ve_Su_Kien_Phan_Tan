@@ -76,6 +76,15 @@
                     <div class="small @(ov.FailedOutboxCount > 0 ? "text-danger fw-semibold" : "text-muted") mt-2">
                         Thất bại vượt ngưỡng: <strong>@ov.FailedOutboxCount</strong>
                     </div>
+                    @if (ov.FailedOutboxCount > 0)
+                    {
+                        <form method="post" asp-page-handler="RetryOutbox" class="mt-2">
+                            <input type="hidden" name="actionFilter" value="@Model.ActionFilter" />
+                            <button type="submit" class="btn btn-sm btn-outline-danger py-1">
+                                Khôi phục Outbox lỗi (@ov.FailedOutboxCount)
+                            </button>
+                        </form>
+                    }
                 </div>
             </div>
 

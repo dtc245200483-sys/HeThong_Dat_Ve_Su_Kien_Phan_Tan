@@ -58,4 +58,19 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
 
         return RedirectToPage("/System/Index", new { ActionFilter = actionFilter });
     }
+
+    public async Task<IActionResult> OnPostRetryOutboxAsync(string? actionFilter, CancellationToken ct)
+    {
+        var result = await apiClient.RetryFailedOutboxAsync(ct);
+        if (result.IsSuccess && result.Data is not null)
+        {
+            TempData["SuccessMessage"] = result.Data.Message;
+        }
+        else
+        {
+            TempData["ErrorMessage"] = result.ErrorMessage ?? "Không thể khôi phục Outbox message.";
+        }
+
+        return RedirectToPage("/System/Index", new { ActionFilter = actionFilter });
+    }
 }

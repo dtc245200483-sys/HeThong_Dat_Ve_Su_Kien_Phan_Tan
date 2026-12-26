@@ -16,6 +16,7 @@ public static class RabbitMqConstants
 
     public const string EventsExchange = "ticketing.events";
     public const string AuditQueue = "audit.booking.events";
+    public const string AuditRetryQueue = "audit.booking.events.retry";
     public const string AuditDeadLetterQueue = "audit.booking.events.dlq";
     public const string AuditDeadLetterRoutingKey = "audit.booking.dlq";
     public const string RealtimeQueue = "realtime.booking.events";

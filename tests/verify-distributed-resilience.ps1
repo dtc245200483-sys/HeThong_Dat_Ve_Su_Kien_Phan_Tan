@@ -149,7 +149,14 @@ $StressUsers = 1..100 | ForEach-Object { "99999999-0000-0000-0000-{0:D12}" -f $_
 function Cleanup-StressData {
     Write-Host "[Cleanup] Dang don du lieu test va dua booking-worker ve 1 instance..." -ForegroundColor DarkGray
     try {
+        docker compose start rabbitmq | Out-Null
+        docker compose up -d --scale booking-worker=1 --no-recreate | Out-Null
+    } catch {
+        Write-Warning "Khong the dam bao container trang thai sach: $($_.Exception.Message)"
+    }
+    try {
         $cleanSql = @"
+DELETE FROM ProcessedMessages WHERE MessageId IN (SELECT Id FROM OutboxMessages WHERE CorrelationId LIKE 'resilience-%');
 DELETE FROM AuditLogs WHERE EventId IN ('$StressEvent1', '$StressEvent2', '$StressEvent3');
 DELETE FROM OutboxMessages WHERE CorrelationId LIKE 'resilience-%';
 DELETE FROM Bookings WHERE EventId IN ('$StressEvent1', '$StressEvent2', '$StressEvent3');
@@ -160,7 +167,6 @@ DELETE FROM Users WHERE Id LIKE '99999999-0000-0000-0000-%';
     } catch {
         Write-Warning "Khong the don SQL sach se: $($_.Exception.Message)"
     }
-    docker compose up -d --scale booking-worker=1 --no-recreate | Out-Null
 }
 
 try {
@@ -293,6 +299,7 @@ VALUES
         return $true
     }
 
+    $scaleStartUtc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
     $scaleUsers = $StressUsers[10..21]
     $resScale = Invoke-ConcurrentBookings -EventId $StressEvent3 -UserIds $scaleUsers -Quantity 1
     if (@($resScale | Where-Object { $_.StatusCode -eq 202 }).Count -ne 12) {
@@ -307,7 +314,7 @@ VALUES
     $workerIds = @(docker compose ps -q booking-worker)
     $activeWorkers = 0
     foreach ($cid in $workerIds) {
-        $logs = docker logs --since 90s $cid 2>&1
+        $logs = docker logs --since $scaleStartUtc $cid 2>&1
         $handled = @($logs | Select-String "Processed Booking").Count
         $cname = (docker inspect --format "{{.Name}}" $cid).TrimStart("/")
         Write-Host "  -> $cname da xu ly $handled message(s)." -ForegroundColor Gray

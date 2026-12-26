@@ -1,9 +1,11 @@
+using System.Net.Sockets;
 using System.Runtime.ExceptionServices;
+using Microsoft.EntityFrameworkCore;
+using RabbitMQ.Client.Exceptions;
 using Ticket.Shared.Contracts;
 using Ticket.Shared.Data;
 using Ticket.Shared.Entities;
 using Ticket.Shared.Messaging;
-using Microsoft.EntityFrameworkCore;
 
 namespace Ticket.Api.Messaging;
 
@@ -68,7 +70,7 @@ public class OutboxPublisherWorker(
                         "WHERE PublishedAt IS NULL AND IsFailed = 0 ORDER BY CreatedAt")
                     .ToListAsync(cancellationToken);
 
-                var (publishedCount, firstError) = await ProcessMessagesAsync(db, pendingMessages, cancellationToken);
+                var (publishedCount, firstError) = await ProcessMessagesAsync(pendingMessages, cancellationToken);
                 await db.SaveChangesAsync(cancellationToken);
                 await tx.CommitAsync(cancellationToken);
 
@@ -87,7 +89,7 @@ public class OutboxPublisherWorker(
             .Take(BatchSize)
             .ToListAsync(cancellationToken);
 
-        var (nonSqlPublished, nonSqlFirstError) = await ProcessMessagesAsync(db, nonSqlPending, cancellationToken);
+        var (nonSqlPublished, nonSqlFirstError) = await ProcessMessagesAsync(nonSqlPending, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
 
         if (nonSqlPublished == 0 && nonSqlFirstError is not null)
@@ -99,7 +101,6 @@ public class OutboxPublisherWorker(
     }
 
     private async Task<(int PublishedCount, Exception? FirstError)> ProcessMessagesAsync(
-        TicketingDbContext db,
         IReadOnlyList<OutboxMessage> pendingMessages,
         CancellationToken cancellationToken)
     {
@@ -130,14 +131,24 @@ public class OutboxPublisherWorker(
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                message.RetryCount += 1;
                 message.LastError = ex.Message.Length > 500 ? ex.Message[..500] : ex.Message;
+                firstError ??= ex;
+
+                if (IsTransientBrokerException(ex))
+                {
+                    // Stop hammering an unreachable broker and never permanently fail valid outbox rows during downtime.
+                    logger.LogWarning(
+                        ex,
+                        "Transient RabbitMQ outage while publishing OutboxMessage {MessageId} (CorrelationId: {CorrelationId}); deferring remaining batch.",
+                        message.Id, message.CorrelationId);
+                    break;
+                }
+
+                message.RetryCount += 1;
                 if (message.RetryCount >= MaxOutboxRetries)
                 {
                     message.IsFailed = true;
                 }
-
-                firstError ??= ex;
 
                 logger.LogWarning(
                     ex,
@@ -147,6 +158,25 @@ public class OutboxPublisherWorker(
         }
 
         return (publishedCount, firstError);
+    }
+
+    private static bool IsTransientBrokerException(Exception ex)
+    {
+        for (var current = ex; current is not null; current = current.InnerException!)
+        {
+            if (current is BrokerUnreachableException
+                or AlreadyClosedException
+                or ConnectFailureException
+                or OperationInterruptedException
+                or SocketException
+                or TimeoutException
+                or IOException)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static (string Exchange, string RoutingKey) ResolveDestination(OutboxMessage message) =>

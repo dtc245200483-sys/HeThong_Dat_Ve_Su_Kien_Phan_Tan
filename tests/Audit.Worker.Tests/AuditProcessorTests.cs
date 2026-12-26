@@ -3,6 +3,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using RabbitMQ.Client;
 using Ticket.Shared.Contracts;
 using Ticket.Shared.Data;
 
@@ -119,5 +120,25 @@ public class AuditProcessorTests
             Assert.Equal(1, await db.AuditLogs.CountAsync());
             Assert.Equal(1, await db.ProcessedMessages.CountAsync());
         }
+    }
+
+    [Fact]
+    public void BuildRetryProperties_SetsExpirationAndPreservesHeaders_ForDelayedAuditRetry()
+    {
+        var original = new BasicProperties
+        {
+            MessageId = "audit-msg-1",
+            CorrelationId = "corr-audit-retry",
+            Headers = new Dictionary<string, object?> { ["x-retry-count"] = 1 }
+        };
+
+        var props = AuditRetryHelper.BuildRetryProperties(original, nextRetryCount: 2, "Transient SQL timeout", retryDelayMs: 1000);
+
+        Assert.Equal("2000", props.Expiration);
+        Assert.True(props.Persistent);
+        Assert.Equal("audit-msg-1", props.MessageId);
+        Assert.Equal("corr-audit-retry", props.CorrelationId);
+        Assert.Equal(2, props.Headers!["x-retry-count"]);
+        Assert.Equal("Transient SQL timeout", props.Headers["x-last-error"]);
     }
 }

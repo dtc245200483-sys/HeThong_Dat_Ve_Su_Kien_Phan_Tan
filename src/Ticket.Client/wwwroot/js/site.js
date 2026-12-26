@@ -259,7 +259,23 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         connection.onreconnecting(() => setSignalRState(false, 'Đang nối lại', '#f59e0b'));
-        connection.onreconnected(() => setSignalRState(true, 'Trực tiếp', '#22c55e'));
+        connection.onreconnected(async () => {
+            setSignalRState(true, 'Trực tiếp', '#22c55e');
+            const statusCard = document.getElementById('bookingStatusCard');
+            if (statusCard && statusCard.dataset.status === 'Pending' && statusCard.dataset.bookingId) {
+                try {
+                    const res = await fetch(`?handler=Json&id=${statusCard.dataset.bookingId}`, { cache: 'no-store' });
+                    if (res.ok) {
+                        const data = await res.json();
+                        if (data.status && data.status !== 'Pending') {
+                            window.location.reload();
+                        }
+                    }
+                } catch {
+                    // Fallback heartbeat in Status page will retry
+                }
+            }
+        });
         connection.onclose(() => setSignalRState(false, 'Ngoại tuyến', '#ef4444'));
 
         connection.start()

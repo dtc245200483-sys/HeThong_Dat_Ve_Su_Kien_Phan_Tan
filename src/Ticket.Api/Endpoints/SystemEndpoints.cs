@@ -103,13 +103,64 @@ public static class SystemEndpoints
                 return Results.BadRequest(new { error = $"Queue DLQ '{request.QueueName}' không hợp lệ." });
             }
 
-            var result = await dlqAdmin.ReplayDlqAsync(request.QueueName, request.MaxMessages, ct);
-            return Results.Ok(result);
+            try
+            {
+                var result = await dlqAdmin.ReplayDlqAsync(request.QueueName, request.MaxMessages, ct);
+                return Results.Ok(result);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                return Results.Json(
+                    new { error = $"Không thể kết nối RabbitMQ để replay DLQ: {ex.Message}" },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
         })
         .WithName("ReplayDlqMessages")
         .WithSummary("Đẩy lại message từ DLQ về Exchange chính để xử lý lại")
         .Produces<DlqReplayResponse>(StatusCodes.Status200OK)
-        .Produces(StatusCodes.Status400BadRequest);
+        .Produces(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status503ServiceUnavailable);
+
+        group.MapPost("/outbox/retry-failed", async (
+            TicketingDbContext db,
+            CancellationToken ct) =>
+        {
+            var resetCount = 0;
+            if (db.Database.IsRelational())
+            {
+                resetCount = await db.OutboxMessages
+                    .Where(m => m.IsFailed)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(m => m.IsFailed, false)
+                        .SetProperty(m => m.RetryCount, 0)
+                        .SetProperty(m => m.LastError, (string?)null), ct);
+            }
+            else
+            {
+                var failedMessages = await db.OutboxMessages
+                    .Where(m => m.IsFailed)
+                    .ToListAsync(ct);
+
+                foreach (var msg in failedMessages)
+                {
+                    msg.IsFailed = false;
+                    msg.RetryCount = 0;
+                    msg.LastError = null;
+                }
+
+                resetCount = failedMessages.Count;
+                await db.SaveChangesAsync(ct);
+            }
+
+            return Results.Ok(new OutboxRetryResponse(
+                resetCount,
+                resetCount == 0
+                    ? "Không có Outbox message nào bị đánh dấu thất bại."
+                    : $"Đã khôi phục {resetCount} Outbox message để tiếp tục gửi."));
+        })
+        .WithName("RetryFailedOutbox")
+        .WithSummary("Khôi phục các Outbox message bị đánh dấu lỗi để đẩy lại sang RabbitMQ")
+        .Produces<OutboxRetryResponse>(StatusCodes.Status200OK);
 
         group.MapGet("/audit-logs", async (
             string? action,

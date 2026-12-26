@@ -29,6 +29,8 @@ public record DlqReplayRequest(string QueueName, int MaxMessages = 20);
 
 public record DlqReplayResponse(string QueueName, int ReplayedCount, string Message);
 
+public record OutboxRetryResponse(int ResetCount, string Message);
+
 public record AuditLogDto(
     Guid Id,
     string Action,

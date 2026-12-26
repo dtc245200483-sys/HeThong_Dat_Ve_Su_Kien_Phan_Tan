@@ -120,6 +120,20 @@ public static class RabbitMqTopology
             routingKey: string.Empty,
             cancellationToken: cancellationToken);
 
+        var auditRetryArgs = new Dictionary<string, object?>
+        {
+            ["x-dead-letter-exchange"] = string.Empty,
+            ["x-dead-letter-routing-key"] = RabbitMqConstants.AuditQueue
+        };
+
+        await channel.QueueDeclareAsync(
+            queue: RabbitMqConstants.AuditRetryQueue,
+            durable: true,
+            exclusive: false,
+            autoDelete: false,
+            arguments: auditRetryArgs,
+            cancellationToken: cancellationToken);
+
         var realtimeQueueArgs = new Dictionary<string, object?>
         {
             ["x-message-ttl"] = 60000

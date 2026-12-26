@@ -214,8 +214,12 @@
 
             if (currentStatus !== 'Pending') return;
 
+            let lastPollAt = 0;
             const timer = setInterval(async () => {
-                if (window.etSignalRConnected) return;
+                const now = Date.now();
+                const minInterval = window.etSignalRConnected ? 5000 : 1400;
+                if (now - lastPollAt < minInterval) return;
+                lastPollAt = now;
                 try {
                     const response = await fetch(`?handler=Json&id=${bookingId}`, { cache: 'no-store' });
                     if (!response.ok) return;

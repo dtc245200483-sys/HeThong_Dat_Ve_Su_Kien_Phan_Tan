@@ -96,6 +96,11 @@ public sealed class RabbitMqDlqAdminService(
         return results;
     }
 
+    public static (string Exchange, string RoutingKey) ResolveReplayDestination(string queueName) =>
+        queueName == RabbitMqConstants.AuditDeadLetterQueue
+            ? (string.Empty, RabbitMqConstants.AuditQueue)
+            : (RabbitMqConstants.ExchangeName, RabbitMqConstants.BookingRoutingKey);
+
     public async Task<DlqReplayResponse> ReplayDlqAsync(string queueName, int maxMessages = 20, CancellationToken ct = default)
     {
         if (!IsSupportedDlq(queueName))
@@ -104,9 +109,7 @@ public sealed class RabbitMqDlqAdminService(
         }
 
         var take = Math.Clamp(maxMessages, 1, 100);
-        var (exchange, routingKey) = queueName == RabbitMqConstants.AuditDeadLetterQueue
-            ? (RabbitMqConstants.EventsExchange, string.Empty)
-            : (RabbitMqConstants.ExchangeName, RabbitMqConstants.BookingRoutingKey);
+        var (exchange, routingKey) = ResolveReplayDestination(queueName);
 
         await using var connection = await OpenConnectionAsync(ct);
         await using var channel = await connection.CreateChannelAsync(
@@ -157,11 +160,12 @@ public sealed class RabbitMqDlqAdminService(
             replayed++;
         }
 
-        logger.LogInformation("Replayed {Count} message(s) from DLQ '{Queue}' back to '{Exchange}'.", replayed, queueName, exchange);
+        var targetLabel = string.IsNullOrEmpty(exchange) ? $"hàng đợi '{routingKey}'" : $"'{exchange}'";
+        logger.LogInformation("Replayed {Count} message(s) from DLQ '{Queue}' back to {Target}.", replayed, queueName, targetLabel);
 
         var summary = replayed == 0
             ? $"Hàng đợi '{queueName}' không còn message nào để replay."
-            : $"Đã đẩy lại {replayed} message từ '{queueName}' vào '{exchange}' để xử lý lại.";
+            : $"Đã đẩy lại {replayed} message từ '{queueName}' vào {targetLabel} để xử lý lại.";
 
         return new DlqReplayResponse(queueName, replayed, summary);
     }

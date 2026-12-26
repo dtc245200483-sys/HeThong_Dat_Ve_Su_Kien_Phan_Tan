@@ -183,9 +183,9 @@ stateDiagram-v2
 ## 6. Kịch bản & Bằng chứng kiểm thử
 
 ### A. Kiểm thử tự động (`dotnet test`)
-- `Ticket.Api.Tests` (**15 tests**): `GET /events`, `GET /events/{id}`, `GET /users`, `POST /bookings`, `POST /bookings/{id}/cancel` (gồm race condition 2 request hủy đồng thời), SignalR `/hubs/tickets/negotiate` + CORS credentials, `/system/overview`, `/system/audit-logs`, `/health` (200 Healthy và 503 khi RabbitMQ lỗi), và `OutboxPublisherWorker` (retry/tiếp tục batch/`IsFailed`, fanout routing).
+- `Ticket.Api.Tests` (**19 tests**): `GET /events`, `GET /events/{id}`, `GET /users`, `POST /bookings`, `POST /bookings/{id}/cancel` (gồm race condition 2 request hủy đồng thời), SignalR `/hubs/tickets/negotiate` + CORS credentials, `/system/overview`, `/system/audit-logs`, `POST /system/dlq/replay` (kèm HTTP 503 khi broker offline & định tuyến trực tiếp `audit.booking.events.dlq` về `audit.booking.events`), `POST /system/outbox/retry-failed`, `/health` (200 Healthy và 503 khi RabbitMQ lỗi), và `OutboxPublisherWorker` (retry/ngắt batch khi broker rớt mà không đánh dấu `IsFailed` vĩnh viễn, fanout routing).
 - `Booking.Worker.Tests` (**11 tests**): `BookingProcessor` (đủ vé, hết vé, trùng `MessageId`, race 2 luồng, **stress test 100 request đồng thời tranh 5 vé**, tạo `BookingOutcomeEvent` outbox), `DeliveryRetryHelper` (header & `Expiration` TTL), `WorkerHealthCheck`.
-- `Audit.Worker.Tests` (**4 tests**): Ghi `AuditLogs` cho `Confirmed` / `Rejected` / `Cancelled` và idempotency chống trùng `MessageId`.
+- `Audit.Worker.Tests` (**5 tests**): Ghi `AuditLogs` cho `Confirmed` / `Rejected` / `Cancelled`, idempotency chống trùng `MessageId`, và `AuditRetryHelper` Delayed Retry TTL+DLX (`audit.booking.events.retry`).
 
 ### B. Kiểm thử phân tán trực tiếp trên Docker (`tests/verify-distributed-resilience.ps1`)
 1. **100 request HTTP đồng thời tranh 10 vé**: `Confirmed = 10`, `Rejected = 90`, `AvailableTickets = 0`, `AuditLogs = 100`.
