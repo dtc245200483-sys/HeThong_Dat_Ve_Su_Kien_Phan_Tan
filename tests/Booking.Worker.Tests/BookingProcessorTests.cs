@@ -487,4 +487,128 @@ public class BookingProcessorTests
             }
         }
     }
+
+    [Fact]
+    public async Task ProcessAsync_RejectsAndPreservesStock_WhenUserExceedsEventMaxTicketsPerUser()
+    {
+        await using var services = BuildSqliteInMemoryServices(out var connection);
+        await using var _ = connection;
+
+        var eventId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var existingBookingId = Guid.NewGuid();
+        var overQuotaBookingId = Guid.NewGuid();
+
+        using (var scope = services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            db.Users.Add(new User { Id = userId, FullName = "Quota User", Email = "quota@test.com", PhoneNumber = "0900000088" });
+            db.Events.Add(new Event
+            {
+                Id = eventId,
+                Title = "Quota Concert",
+                Venue = "Hall Q",
+                EventDate = DateTimeOffset.UtcNow.AddDays(5),
+                Category = "Concert",
+                TotalTickets = 20,
+                AvailableTickets = 17,
+                Price = 100000,
+                MaxTicketsPerUser = 4
+            });
+            db.Bookings.AddRange(
+                new BookingEntity
+                {
+                    Id = existingBookingId,
+                    EventId = eventId,
+                    UserId = userId,
+                    Quantity = 3,
+                    Status = BookingStatus.Confirmed,
+                    CorrelationId = "quota-prev"
+                },
+                new BookingEntity
+                {
+                    Id = overQuotaBookingId,
+                    EventId = eventId,
+                    UserId = userId,
+                    Quantity = 2,
+                    Status = BookingStatus.Pending,
+                    CorrelationId = "quota-over"
+                });
+            await db.SaveChangesAsync();
+        }
+
+        var processor = new BookingProcessor(
+            services.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<BookingProcessor>.Instance);
+
+        var outcome = await processor.ProcessAsync(new BookingRequestedEvent(
+            Guid.NewGuid(), overQuotaBookingId, eventId, userId, 2, "quota-over", DateTimeOffset.UtcNow));
+
+        Assert.Equal(BookingProcessOutcome.Rejected, outcome);
+
+        using (var scope = services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            var ev = await db.Events.FirstAsync(e => e.Id == eventId);
+            var booking = await db.Bookings.FirstAsync(b => b.Id == overQuotaBookingId);
+            Assert.Equal(17, ev.AvailableTickets);
+            Assert.Equal(BookingStatus.Rejected, booking.Status);
+            Assert.Contains("tối đa", booking.RejectionReason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public async Task ProcessAsync_RejectsWithoutDeductingStock_WhenEventMaxTicketsPerUserIsZero()
+    {
+        await using var services = BuildSqliteInMemoryServices(out var connection);
+        await using var _ = connection;
+
+        var eventId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var bookingId = Guid.NewGuid();
+
+        using (var scope = services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            db.Users.Add(new User { Id = userId, FullName = "Blocked Customer", Email = "blocked@test.com", PhoneNumber = "0900000089" });
+            db.Events.Add(new Event
+            {
+                Id = eventId,
+                Title = "Admin Blocked Sales Event",
+                Venue = "Hall Lock",
+                EventDate = DateTimeOffset.UtcNow.AddDays(5),
+                Category = "Concert",
+                TotalTickets = 20,
+                AvailableTickets = 20,
+                Price = 100000,
+                MaxTicketsPerUser = 0
+            });
+            db.Bookings.Add(new BookingEntity
+            {
+                Id = bookingId,
+                EventId = eventId,
+                UserId = userId,
+                Quantity = 1,
+                Status = BookingStatus.Pending,
+                CorrelationId = "quota-zero"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var processor = new BookingProcessor(
+            services.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<BookingProcessor>.Instance);
+
+        var outcome = await processor.ProcessAsync(new BookingRequestedEvent(
+            Guid.NewGuid(), bookingId, eventId, userId, 1, "quota-zero", DateTimeOffset.UtcNow));
+
+        Assert.Equal(BookingProcessOutcome.Rejected, outcome);
+
+        using (var scope = services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            var ev = await db.Events.FirstAsync(e => e.Id == eventId);
+            Assert.Equal(20, ev.AvailableTickets);
+        }
+    }
 }

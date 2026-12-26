@@ -138,7 +138,17 @@ public class RealtimeNotificationWorker(
                 evt.TotalTickets,
                 stoppingToken);
 
-            await hubContext.Clients.All.SendAsync(
+            await hubContext.Clients.User(evt.UserId.ToString()).SendAsync(
+                "BookingStatusUpdated",
+                evt.BookingId,
+                evt.EventId,
+                evt.UserId,
+                evt.Status,
+                evt.RejectionReason,
+                evt.OccurredAt,
+                stoppingToken);
+
+            await hubContext.Clients.Group(TicketHub.AdminsGroup).SendAsync(
                 "BookingStatusUpdated",
                 evt.BookingId,
                 evt.EventId,

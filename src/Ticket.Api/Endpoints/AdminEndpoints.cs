@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
+using Ticket.Api.Auth;
 using Ticket.Api.Hubs;
 using Ticket.Api.Mapping;
 using Ticket.Shared.Data;
@@ -15,7 +17,9 @@ public static class AdminEndpoints
 {
     public static IEndpointRouteBuilder MapAdminEndpoints(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/admin").WithTags("Admin");
+        var group = app.MapGroup("/admin")
+            .WithTags("Admin")
+            .RequireAuthorization("AdminOnly");
 
         group.MapGet("/dashboard", async (TicketingDbContext db, CancellationToken ct) =>
         {
@@ -29,7 +33,8 @@ public static class AdminEndpoints
                     e.TotalTickets,
                     e.AvailableTickets,
                     e.Price,
-                    e.IsOpen
+                    e.IsOpen,
+                    e.MaxTicketsPerUser
                 })
                 .ToListAsync(ct);
 
@@ -89,7 +94,8 @@ public static class AdminEndpoints
                     fillRate,
                     confirmedQty,
                     revenue,
-                    e.IsOpen);
+                    e.IsOpen,
+                    e.MaxTicketsPerUser);
             }).ToList();
 
             var totalCapacity = eventStats.Sum(s => s.TotalTickets);
@@ -186,6 +192,7 @@ public static class AdminEndpoints
                 Price = req.Price,
                 ImageUrl = validation.ResolvedImageUrl,
                 IsOpen = req.IsOpen,
+                MaxTicketsPerUser = req.MaxTicketsPerUser,
                 CreatedAt = DateTimeOffset.UtcNow
             };
 
@@ -240,6 +247,7 @@ public static class AdminEndpoints
                 ev.Price = req.Price;
                 ev.ImageUrl = validation.ResolvedImageUrl;
                 ev.IsOpen = req.IsOpen;
+                ev.MaxTicketsPerUser = req.MaxTicketsPerUser;
 
                 try
                 {
@@ -306,11 +314,213 @@ public static class AdminEndpoints
             }
 
             await hub.Clients.All.SendAsync("EventSaleStatusUpdated", ev.Id, ev.IsOpen, ct);
+            await hub.Clients.All.SendAsync("EventPolicyUpdated", ev.Id, ev.IsOpen, ev.MaxTicketsPerUser, ct);
             return Results.Ok(ev.ToDetailDto());
         })
         .WithName("ToggleAdminEventOpen")
         .WithSummary("Đóng hoặc mở bán vé sự kiện tức thời")
         .Produces<EventDetailDto>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status404NotFound);
+
+        group.MapPatch("/events/{id:guid}/purchase-limit", async (
+            Guid id,
+            UpdatePurchaseLimitRequest req,
+            TicketingDbContext db,
+            IHubContext<TicketHub> hub,
+            CancellationToken ct) =>
+        {
+            if (req.MaxTicketsPerUser is < 0 or > 50)
+            {
+                return Results.BadRequest(new
+                {
+                    error = "Giới hạn vé mỗi tài khoản phải từ 0 đến 50 (0 = khóa mua mới)."
+                });
+            }
+
+            Event? ev;
+            if (db.Database.IsRelational())
+            {
+                var updatedCount = await db.Events
+                    .Where(e => e.Id == id)
+                    .ExecuteUpdateAsync(s => s.SetProperty(e => e.MaxTicketsPerUser, req.MaxTicketsPerUser), ct);
+
+                if (updatedCount == 0)
+                {
+                    return Results.NotFound(new { error = $"Không tìm thấy sự kiện với ID '{id}'." });
+                }
+
+                ev = await db.Events.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id, ct);
+                if (ev is null)
+                {
+                    return Results.NotFound(new { error = $"Không tìm thấy sự kiện với ID '{id}'." });
+                }
+            }
+            else
+            {
+                ev = await db.Events.FirstOrDefaultAsync(e => e.Id == id, ct);
+                if (ev is null)
+                {
+                    return Results.NotFound(new { error = $"Không tìm thấy sự kiện với ID '{id}'." });
+                }
+
+                ev.MaxTicketsPerUser = req.MaxTicketsPerUser;
+                await db.SaveChangesAsync(ct);
+            }
+
+            await hub.Clients.All.SendAsync("EventPolicyUpdated", ev.Id, ev.IsOpen, ev.MaxTicketsPerUser, ct);
+            return Results.Ok(ev.ToDetailDto());
+        })
+        .WithName("UpdateAdminEventPurchaseLimit")
+        .WithSummary("Chỉnh hạn mức vé tối đa mỗi khách hàng cho sự kiện (0 = khóa mua mới)")
+        .Produces<EventDetailDto>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status404NotFound);
+
+        group.MapGet("/users", async (
+            TicketingDbContext db,
+            UserManager<User> userManager,
+            CancellationToken ct) =>
+        {
+            var users = await db.Users
+                .AsNoTracking()
+                .OrderByDescending(u => u.CreatedAt)
+                .ThenBy(u => u.FullName)
+                .ToListAsync(ct);
+
+            var bookingCounts = await db.Bookings
+                .AsNoTracking()
+                .GroupBy(b => b.UserId)
+                .Select(g => new { UserId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.UserId, x => x.Count, ct);
+
+            var adminRoleIds = await db.Roles
+                .AsNoTracking()
+                .Where(r => r.NormalizedName == UserRoles.Admin.ToUpperInvariant())
+                .Select(r => r.Id)
+                .ToListAsync(ct);
+
+            var adminUserIds = (await db.UserRoles
+                .AsNoTracking()
+                .Where(ur => adminRoleIds.Contains(ur.RoleId))
+                .Select(ur => ur.UserId)
+                .ToListAsync(ct))
+                .ToHashSet();
+
+            var result = users.Select(u =>
+            {
+                var role = adminUserIds.Contains(u.Id) ? UserRoles.Admin : UserRoles.Customer;
+                return u.ToAdminUserDto(role, bookingCounts.GetValueOrDefault(u.Id, 0));
+            }).ToList();
+
+            return Results.Ok(result);
+        })
+        .WithName("GetAdminUsers")
+        .WithSummary("Lấy danh sách tài khoản, vai trò, trạng thái khóa và số đơn đã đặt")
+        .Produces<List<AdminUserDto>>(StatusCodes.Status200OK);
+
+        group.MapPatch("/users/{id:guid}/toggle-lock", async (
+            Guid id,
+            HttpContext httpContext,
+            TicketingDbContext db,
+            UserManager<User> userManager,
+            CancellationToken ct) =>
+        {
+            var currentAdminId = httpContext.User.GetUserId();
+            if (currentAdminId == id)
+            {
+                return Results.BadRequest(new { error = "Không thể tự khóa chính tài khoản quản trị đang đăng nhập." });
+            }
+
+            var user = await userManager.FindByIdAsync(id.ToString());
+            if (user is null)
+            {
+                return Results.NotFound(new { error = $"Không tìm thấy người dùng với ID '{id}'." });
+            }
+
+            var currentlyLocked = await userManager.IsLockedOutAsync(user);
+            if (!user.LockoutEnabled)
+            {
+                await userManager.SetLockoutEnabledAsync(user, true);
+            }
+
+            await userManager.SetLockoutEndDateAsync(
+                user,
+                currentlyLocked ? null : DateTimeOffset.UtcNow.AddYears(100));
+
+            await userManager.ResetAccessFailedCountAsync(user);
+            await userManager.UpdateSecurityStampAsync(user);
+
+            var roles = await userManager.GetRolesAsync(user);
+            var role = roles.Contains(UserRoles.Admin, StringComparer.OrdinalIgnoreCase)
+                ? UserRoles.Admin
+                : UserRoles.Customer;
+            var count = await db.Bookings.AsNoTracking().CountAsync(b => b.UserId == user.Id, ct);
+
+            return Results.Ok(user.ToAdminUserDto(role, count));
+        })
+        .WithName("ToggleAdminUserLock")
+        .WithSummary("Khóa hoặc mở khóa tài khoản người dùng (thu hồi JWT ngay lập tức)")
+        .Produces<AdminUserDto>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status404NotFound);
+
+        group.MapPut("/users/{id:guid}/role", async (
+            Guid id,
+            UpdateUserRoleRequest req,
+            HttpContext httpContext,
+            TicketingDbContext db,
+            UserManager<User> userManager,
+            RoleManager<IdentityRole<Guid>> roleManager,
+            CancellationToken ct) =>
+        {
+            var targetRole = req.Role?.Trim();
+            string normalizedRole;
+            if (string.Equals(targetRole, UserRoles.Admin, StringComparison.OrdinalIgnoreCase))
+            {
+                normalizedRole = UserRoles.Admin;
+            }
+            else if (string.Equals(targetRole, UserRoles.Customer, StringComparison.OrdinalIgnoreCase))
+            {
+                normalizedRole = UserRoles.Customer;
+            }
+            else
+            {
+                return Results.BadRequest(new { error = "Vai trò chỉ chấp nhận 'Admin' hoặc 'Customer'." });
+            }
+
+            var currentAdminId = httpContext.User.GetUserId();
+            if (currentAdminId == id && normalizedRole != UserRoles.Admin)
+            {
+                return Results.BadRequest(new { error = "Không thể tự hạ quyền quản trị của chính mình." });
+            }
+
+            var user = await userManager.FindByIdAsync(id.ToString());
+            if (user is null)
+            {
+                return Results.NotFound(new { error = $"Không tìm thấy người dùng với ID '{id}'." });
+            }
+
+            if (!await roleManager.RoleExistsAsync(normalizedRole))
+            {
+                await roleManager.CreateAsync(new IdentityRole<Guid>(normalizedRole));
+            }
+
+            var existingRoles = await userManager.GetRolesAsync(user);
+            if (existingRoles.Count > 0)
+            {
+                await userManager.RemoveFromRolesAsync(user, existingRoles);
+            }
+
+            await userManager.AddToRoleAsync(user, normalizedRole);
+            await userManager.UpdateSecurityStampAsync(user);
+
+            var count = await db.Bookings.AsNoTracking().CountAsync(b => b.UserId == user.Id, ct);
+            return Results.Ok(user.ToAdminUserDto(normalizedRole, count));
+        })
+        .WithName("UpdateAdminUserRole")
+        .WithSummary("Đổi vai trò tài khoản (Customer <-> Admin) và thu hồi JWT cũ")
+        .Produces<AdminUserDto>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status400BadRequest)
         .Produces(StatusCodes.Status404NotFound);
 
         group.MapGet("/bookings", async (
@@ -428,6 +638,7 @@ public static class AdminEndpoints
     {
         await hub.Clients.All.SendAsync("InventoryUpdated", ev.Id, ev.AvailableTickets, ev.TotalTickets, ct);
         await hub.Clients.All.SendAsync("EventSaleStatusUpdated", ev.Id, ev.IsOpen, ct);
+        await hub.Clients.All.SendAsync("EventPolicyUpdated", ev.Id, ev.IsOpen, ev.MaxTicketsPerUser, ct);
     }
 
     private static (bool IsValid, string? ErrorMessage, string ResolvedImageUrl) ValidateUpsertRequest(UpsertEventRequest req)
@@ -465,6 +676,11 @@ public static class AdminEndpoints
         if (req.Price is < 0 or > 1_000_000_000m)
         {
             return (false, "Giá vé phải nằm trong khoảng từ 0 đến 1.000.000.000 VNĐ.", string.Empty);
+        }
+
+        if (req.MaxTicketsPerUser is < 0 or > 50)
+        {
+            return (false, "Số vé tối đa mỗi tài khoản phải từ 0 đến 50 (0 = khóa mua mới).", string.Empty);
         }
 
         if (!string.IsNullOrWhiteSpace(req.ImageUrl))

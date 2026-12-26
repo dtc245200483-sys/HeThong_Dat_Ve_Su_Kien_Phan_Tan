@@ -1,22 +1,67 @@
 using System.Text.Json;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Ticket.Api.Auth;
 using Ticket.Api.Mapping;
 using Ticket.Api.Middleware;
 using Ticket.Shared.Contracts;
 using Ticket.Shared.Data;
 using Ticket.Shared.DTOs;
 using Ticket.Shared.Entities;
-using Microsoft.Data.SqlClient;
-using Microsoft.EntityFrameworkCore;
 
 namespace Ticket.Api.Endpoints;
 
 public static class BookingEndpoints
 {
-    private const int MaxTicketsPerBooking = 10;
+    private const int MaxTicketsPerBooking = 50;
 
     public static IEndpointRouteBuilder MapBookingEndpoints(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/bookings").WithTags("Bookings");
+        var group = app.MapGroup("/bookings")
+            .WithTags("Bookings")
+            .RequireAuthorization();
+
+        group.MapGet("/mine", async (
+            string? status,
+            HttpContext httpContext,
+            TicketingDbContext db,
+            CancellationToken ct) =>
+        {
+            var currentUserId = httpContext.User.GetUserId();
+            if (!currentUserId.HasValue)
+            {
+                return Results.Unauthorized();
+            }
+
+            var query = db.Bookings
+                .AsNoTracking()
+                .Include(b => b.Event)
+                .Include(b => b.User)
+                .Where(b => b.UserId == currentUserId.Value);
+
+            if (!string.IsNullOrWhiteSpace(status))
+            {
+                if (!Enum.TryParse<BookingStatus>(status.Trim(), ignoreCase: true, out var parsedStatus))
+                {
+                    return Results.BadRequest(new
+                    {
+                        error = $"Trạng thái '{status}' không hợp lệ. Các giá trị hợp lệ: Pending, Confirmed, Rejected, Cancelled."
+                    });
+                }
+
+                query = query.Where(b => b.Status == parsedStatus);
+            }
+
+            var bookings = await query
+                .OrderByDescending(b => b.RequestedAt)
+                .ToListAsync(ct);
+
+            return Results.Ok(bookings.Select(b => b.ToDetailDto()).ToList());
+        })
+        .WithName("GetMyBookings")
+        .WithSummary("Lấy danh sách vé đặt của tài khoản đang đăng nhập")
+        .Produces<List<BookingDetailDto>>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status400BadRequest);
 
         group.MapPost("/", async (
             CreateBookingRequest request,
@@ -27,9 +72,22 @@ public static class BookingEndpoints
         {
             var logger = loggerFactory.CreateLogger("Ticket.Api.Bookings");
 
-            if (!request.UserId.HasValue || request.EventId == Guid.Empty || request.UserId == Guid.Empty)
+            var currentUserId = httpContext.User.GetUserId();
+            if (!currentUserId.HasValue)
             {
-                return Results.BadRequest(new { error = "EventId và UserId không được để trống." });
+                return Results.Unauthorized();
+            }
+
+            if (request.UserId.HasValue && request.UserId.Value != Guid.Empty && request.UserId.Value != currentUserId.Value)
+            {
+                return Results.Json(
+                    new { error = "Bạn không được phép đặt vé thay cho tài khoản khác." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            if (request.EventId == Guid.Empty)
+            {
+                return Results.BadRequest(new { error = "EventId không được để trống." });
             }
 
             if (request.Quantity is < 1 or > MaxTicketsPerBooking)
@@ -40,10 +98,28 @@ public static class BookingEndpoints
                 });
             }
 
+            var userAccount = await db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == currentUserId.Value)
+                .Select(u => new { u.Id, u.LockoutEnd })
+                .FirstOrDefaultAsync(ct);
+
+            if (userAccount is null)
+            {
+                return Results.Unauthorized();
+            }
+
+            if (userAccount.LockoutEnd.HasValue && userAccount.LockoutEnd.Value > DateTimeOffset.UtcNow)
+            {
+                return Results.Json(
+                    new { error = "Tài khoản đang bị khóa quyền đặt vé." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
             var targetEvent = await db.Events
                 .AsNoTracking()
                 .Where(e => e.Id == request.EventId)
-                .Select(e => new { e.Id, e.IsOpen })
+                .Select(e => new { e.Id, e.IsOpen, e.MaxTicketsPerUser })
                 .FirstOrDefaultAsync(ct);
 
             if (targetEvent is null)
@@ -56,13 +132,12 @@ public static class BookingEndpoints
                 return Results.Conflict(new { error = "Sự kiện hiện đang tạm đóng bán vé." });
             }
 
-            var userExists = await db.Users.AsNoTracking().AnyAsync(u => u.Id == request.UserId!.Value, ct);
-            if (!userExists)
+            if (targetEvent.MaxTicketsPerUser <= 0)
             {
-                return Results.NotFound(new { error = $"Không tìm thấy người dùng với ID '{request.UserId}'." });
+                return Results.Conflict(new { error = "Sự kiện này hiện đang khóa quyền mua vé đối với khách hàng." });
             }
 
-            var effectiveUserId = request.UserId!.Value;
+            var effectiveUserId = currentUserId.Value;
             var hasPendingBooking = await db.Bookings.AsNoTracking().AnyAsync(b =>
                 b.UserId == effectiveUserId &&
                 b.EventId == request.EventId &&
@@ -72,7 +147,25 @@ public static class BookingEndpoints
             {
                 return Results.Conflict(new
                 {
-                    error = "Người dùng đang có yêu cầu đặt vé ở trạng thái Pending cho sự kiện này."
+                    error = "Bạn đang có yêu cầu đặt vé ở trạng thái Pending cho sự kiện này."
+                });
+            }
+
+            var usedTickets = await db.Bookings
+                .AsNoTracking()
+                .Where(b => b.UserId == effectiveUserId &&
+                            b.EventId == request.EventId &&
+                            (b.Status == BookingStatus.Pending || b.Status == BookingStatus.Confirmed))
+                .SumAsync(b => (int?)b.Quantity, ct) ?? 0;
+
+            if (usedTickets + request.Quantity > targetEvent.MaxTicketsPerUser)
+            {
+                var remainingAllowance = Math.Max(0, targetEvent.MaxTicketsPerUser - usedTickets);
+                return Results.Conflict(new
+                {
+                    error = remainingAllowance == 0
+                        ? $"Bạn đã đạt giới hạn tối đa {targetEvent.MaxTicketsPerUser} vé cho sự kiện này (đã đặt/giữ {usedTickets}/{targetEvent.MaxTicketsPerUser} vé)."
+                        : $"Mỗi tài khoản chỉ được đặt tối đa {targetEvent.MaxTicketsPerUser} vé cho sự kiện này. Bạn đã có {usedTickets} vé và chỉ có thể đặt thêm tối đa {remainingAllowance} vé."
                 });
             }
 
@@ -122,11 +215,11 @@ public static class BookingEndpoints
             {
                 logger.LogWarning(
                     "Concurrent duplicate pending booking rejected by unique index for Event {EventId} and User {UserId} (CorrelationId: {CorrelationId})",
-                    request.EventId, request.UserId, correlationId);
+                    request.EventId, effectiveUserId, correlationId);
 
                 return Results.Conflict(new
                 {
-                    error = "Người dùng đang có yêu cầu đặt vé ở trạng thái Pending cho sự kiện này."
+                    error = "Bạn đang có yêu cầu đặt vé ở trạng thái Pending cho sự kiện này."
                 });
             }
 
@@ -156,30 +249,73 @@ public static class BookingEndpoints
 
         group.MapGet("/{id:guid}", async (
             Guid id,
+            HttpContext httpContext,
             TicketingDbContext db,
             CancellationToken ct) =>
         {
+            var currentUserId = httpContext.User.GetUserId();
+            if (!currentUserId.HasValue)
+            {
+                return Results.Unauthorized();
+            }
+
             var booking = await db.Bookings
                 .AsNoTracking()
                 .Include(b => b.Event)
                 .Include(b => b.User)
                 .FirstOrDefaultAsync(b => b.Id == id, ct);
 
-            return booking is null
-                ? Results.NotFound(new { error = $"Không tìm thấy yêu cầu đặt vé với ID '{id}'." })
-                : Results.Ok(booking.ToDetailDto());
+            if (booking is null)
+            {
+                return Results.NotFound(new { error = $"Không tìm thấy yêu cầu đặt vé với ID '{id}'." });
+            }
+
+            if (booking.UserId != currentUserId.Value && !httpContext.User.IsAdmin())
+            {
+                return Results.Json(
+                    new { error = "Bạn không có quyền xem thông tin đơn đặt vé của tài khoản khác." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            return Results.Ok(booking.ToDetailDto());
         })
         .WithName("GetBookingById")
         .WithSummary("Tra cứu trạng thái yêu cầu đặt vé")
         .Produces<BookingDetailDto>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status403Forbidden)
         .Produces(StatusCodes.Status404NotFound);
 
         group.MapPost("/{id:guid}/cancel", async (
             Guid id,
+            HttpContext httpContext,
             TicketingDbContext db,
             ILoggerFactory loggerFactory,
             CancellationToken ct) =>
         {
+            var currentUserId = httpContext.User.GetUserId();
+            if (!currentUserId.HasValue)
+            {
+                return Results.Unauthorized();
+            }
+
+            var existingMeta = await db.Bookings
+                .AsNoTracking()
+                .Where(b => b.Id == id)
+                .Select(b => new { b.UserId })
+                .FirstOrDefaultAsync(ct);
+
+            if (existingMeta is null)
+            {
+                return Results.NotFound(new { error = $"Không tìm thấy yêu cầu đặt vé với ID '{id}'." });
+            }
+
+            if (existingMeta.UserId != currentUserId.Value && !httpContext.User.IsAdmin())
+            {
+                return Results.Json(
+                    new { error = "Bạn chỉ có quyền hủy đơn đặt vé thuộc tài khoản của mình." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
             var logger = loggerFactory.CreateLogger("Ticket.Api.Bookings");
             var strategy = db.Database.CreateExecutionStrategy();
 
@@ -369,6 +505,13 @@ public static class BookingEndpoints
         for (Exception? current = ex.InnerException; current is not null; current = current.InnerException)
         {
             if (current is SqlException sqlEx && (sqlEx.Number == 2601 || sqlEx.Number == 2627))
+            {
+                return true;
+            }
+
+            if (string.Equals(current.GetType().Name, "SqliteException", StringComparison.Ordinal) &&
+                current.GetType().GetProperty("SqliteErrorCode")?.GetValue(current) is int code &&
+                code == 19)
             {
                 return true;
             }

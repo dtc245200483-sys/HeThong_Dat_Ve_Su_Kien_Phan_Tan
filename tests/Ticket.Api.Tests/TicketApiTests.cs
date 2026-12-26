@@ -1,17 +1,19 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using Ticket.Api.Messaging;
-using Ticket.Shared.Data;
-using Ticket.Shared.DTOs;
-using Ticket.Shared.Entities;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Ticket.Api.Messaging;
+using Ticket.Shared.Data;
+using Ticket.Shared.DTOs;
+using Ticket.Shared.Entities;
 
 namespace Ticket.Api.Tests;
 
@@ -40,6 +42,12 @@ public class TicketApiFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
+        builder.UseSetting("Jwt:Key", "TestOnly-EventTicket-JwtSigningKey-32BytesMin!");
+        builder.UseSetting("Jwt:Issuer", "Ticket.Api");
+        builder.UseSetting("Jwt:Audience", "Ticket.Client");
+        builder.UseSetting("Seed:DemoPassword", "User@Test2026!");
+        builder.UseSetting("Seed:AdminPassword", "Admin@Test2026!");
+        builder.UseSetting("Auth:ExposeDemoResetToken", "true");
         builder.ConfigureServices(services =>
         {
             services.RemoveAll<DbContextOptions<TicketingDbContext>>();
@@ -69,6 +77,23 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
     {
         _factory = factory;
         _client = factory.CreateClient();
+    }
+
+    private async Task<HttpClient> CreateAuthenticatedClientAsync(
+        string email = "an.nv@ictu.edu.vn",
+        string password = "User@Test2026!",
+        WebApplicationFactory<Program>? customFactory = null)
+    {
+        var factory = customFactory ?? _factory;
+        using var loginClient = factory.CreateClient();
+        var res = await loginClient.PostAsJsonAsync("/auth/login", new LoginRequest(email, password));
+        res.EnsureSuccessStatusCode();
+        var auth = await res.Content.ReadFromJsonAsync<AuthResponse>()
+            ?? throw new InvalidOperationException("Missing auth payload");
+
+        var authed = factory.CreateClient();
+        authed.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        return authed;
     }
 
     [Fact]
@@ -101,19 +126,28 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
     [Fact]
     public async Task GetUsers_ReturnsSeededUsers()
     {
-        var users = await _client.GetFromJsonAsync<List<UserSummaryDto>>("/users");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _client.GetAsync("/users")).StatusCode);
+
+        using var customerClient = await CreateAuthenticatedClientAsync();
+        Assert.Equal(HttpStatusCode.Forbidden, (await customerClient.GetAsync("/users")).StatusCode);
+
+        using var adminClient = await CreateAuthenticatedClientAsync("admin@eventticket.local", "Admin@Test2026!");
+        var users = await adminClient.GetFromJsonAsync<List<UserSummaryDto>>("/users");
         Assert.NotNull(users);
-        Assert.Equal(3, users.Count);
+        Assert.True(users.Count >= 4);
+        Assert.Contains(users, u => u.Email == "an.nv@ictu.edu.vn");
     }
 
     [Fact]
     public async Task CreateBooking_Returns202Accepted_CreatesOutbox_AndPreventsDuplicatePending()
     {
-        var invalidQty = await _client.PostAsJsonAsync("/bookings", new CreateBookingRequest(SampleEventId, SampleUserId, 0));
+        using var custClient = await CreateAuthenticatedClientAsync();
+
+        var invalidQty = await custClient.PostAsJsonAsync("/bookings", new CreateBookingRequest(SampleEventId, null, 0));
         Assert.Equal(HttpStatusCode.BadRequest, invalidQty.StatusCode);
 
-        var request = new CreateBookingRequest(SampleEventId, SampleUserId, 2);
-        var response = await _client.PostAsJsonAsync("/bookings", request);
+        var request = new CreateBookingRequest(SampleEventId, null, 2);
+        var response = await custClient.PostAsJsonAsync("/bookings", request);
 
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         Assert.True(response.Headers.Contains("X-Correlation-Id"));
@@ -124,15 +158,24 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
         Assert.Equal(2, payload.Quantity);
         Assert.NotEmpty(payload.CorrelationId);
 
-        var detail = await _client.GetFromJsonAsync<BookingDetailDto>($"/bookings/{payload.BookingId}");
+        var detail = await custClient.GetFromJsonAsync<BookingDetailDto>($"/bookings/{payload.BookingId}");
         Assert.NotNull(detail);
         Assert.Equal("Pending", detail.Status);
         Assert.Equal(2, detail.Quantity);
         Assert.Equal(payload.CorrelationId, detail.CorrelationId);
 
-        var userBookings = await _client.GetFromJsonAsync<List<BookingDetailDto>>($"/users/{SampleUserId}/bookings");
+        var userBookings = await custClient.GetFromJsonAsync<List<BookingDetailDto>>($"/users/{SampleUserId}/bookings");
         Assert.NotNull(userBookings);
         Assert.Contains(userBookings, b => b.Id == payload.BookingId);
+
+        var myBookings = await custClient.GetFromJsonAsync<List<BookingDetailDto>>("/bookings/mine");
+        Assert.NotNull(myBookings);
+        Assert.Contains(myBookings, b => b.Id == payload.BookingId);
+
+        // Other customer cannot view SampleUserId's booking or bookings list (403)
+        using var otherClient = await CreateAuthenticatedClientAsync("binh.tt@ictu.edu.vn");
+        Assert.Equal(HttpStatusCode.Forbidden, (await otherClient.GetAsync($"/bookings/{payload.BookingId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await otherClient.GetAsync($"/users/{SampleUserId}/bookings")).StatusCode);
 
         using (var scope = _factory.Services.CreateScope())
         {
@@ -142,7 +185,7 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
         }
 
         // Duplicate Pending booking for same user & event should return 409 Conflict
-        var duplicate = await _client.PostAsJsonAsync("/bookings", request);
+        var duplicate = await custClient.PostAsJsonAsync("/bookings", request);
         Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
     }
 
@@ -170,7 +213,13 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
             await db.SaveChangesAsync();
         }
 
-        var cancelRes = await _client.PostAsync($"/bookings/{bookingId}/cancel", null);
+        // Different user cannot cancel another user's booking (403)
+        using var otherUserClient = await CreateAuthenticatedClientAsync("an.nv@ictu.edu.vn");
+        var forbiddenCancel = await otherUserClient.PostAsync($"/bookings/{bookingId}/cancel", null);
+        Assert.Equal(HttpStatusCode.Forbidden, forbiddenCancel.StatusCode);
+
+        using var ownerClient = await CreateAuthenticatedClientAsync("binh.tt@ictu.edu.vn");
+        var cancelRes = await ownerClient.PostAsync($"/bookings/{bookingId}/cancel", null);
         Assert.Equal(HttpStatusCode.OK, cancelRes.StatusCode);
         var cancelledDto = await cancelRes.Content.ReadFromJsonAsync<BookingDetailDto>();
         Assert.NotNull(cancelledDto);
@@ -178,10 +227,10 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
         Assert.NotNull(cancelledDto.CancelledAt);
 
         // Second cancel fails with 409 Conflict
-        var secondCancel = await _client.PostAsync($"/bookings/{bookingId}/cancel", null);
+        var secondCancel = await ownerClient.PostAsync($"/bookings/{bookingId}/cancel", null);
         Assert.Equal(HttpStatusCode.Conflict, secondCancel.StatusCode);
 
-        var updatedEvent = await _client.GetFromJsonAsync<EventDetailDto>($"/events/{SecondEventId}");
+        var updatedEvent = await ownerClient.GetFromJsonAsync<EventDetailDto>($"/events/{SecondEventId}");
         Assert.NotNull(updatedEvent);
         Assert.Equal(updatedEvent.TotalTickets, updatedEvent.AvailableTickets);
     }
@@ -204,6 +253,12 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
             await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Testing");
+                builder.UseSetting("Jwt:Key", "TestOnly-EventTicket-JwtSigningKey-32BytesMin!");
+                builder.UseSetting("Jwt:Issuer", "Ticket.Api");
+                builder.UseSetting("Jwt:Audience", "Ticket.Client");
+                builder.UseSetting("Seed:DemoPassword", "User@Test2026!");
+                builder.UseSetting("Seed:AdminPassword", "Admin@Test2026!");
+                builder.UseSetting("Auth:ExposeDemoResetToken", "true");
                 builder.ConfigureServices(services =>
                 {
                     services.RemoveAll<DbContextOptions<TicketingDbContext>>();
@@ -240,8 +295,8 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
                 await db.SaveChangesAsync();
             }
 
-            using var client1 = factory.CreateClient();
-            using var client2 = factory.CreateClient();
+            using var client1 = await CreateAuthenticatedClientAsync("an.nv@ictu.edu.vn", "User@Test2026!", factory);
+            using var client2 = await CreateAuthenticatedClientAsync("an.nv@ictu.edu.vn", "User@Test2026!", factory);
 
             var responses = await Task.WhenAll(
                 client1.PostAsync($"/bookings/{bookingId}/cancel", null),
@@ -303,7 +358,8 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
             await db.SaveChangesAsync();
         }
 
-        var response = await _client.GetAsync("/system/overview");
+        using var adminClient = await CreateAuthenticatedClientAsync("admin@eventticket.local", "Admin@Test2026!");
+        var response = await adminClient.GetAsync("/system/overview");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
         var overview = await response.Content.ReadFromJsonAsync<SystemOverviewDto>();
@@ -348,7 +404,8 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
             await db.SaveChangesAsync();
         }
 
-        var logs = await _client.GetFromJsonAsync<List<AuditLogDto>>("/system/audit-logs?take=10");
+        using var adminClient = await CreateAuthenticatedClientAsync("admin@eventticket.local", "Admin@Test2026!");
+        var logs = await adminClient.GetFromJsonAsync<List<AuditLogDto>>("/system/audit-logs?take=10");
         Assert.NotNull(logs);
         Assert.True(logs.Count >= 2);
         var newerIndex = logs.FindIndex(l => l.Id == newerId);
@@ -389,8 +446,8 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
             });
         });
 
-        var client = offlineFactory.CreateClient();
-        var response = await client.PostAsJsonAsync(
+        using var adminClient = await CreateAuthenticatedClientAsync("admin@eventticket.local", "Admin@Test2026!", offlineFactory);
+        var response = await adminClient.PostAsJsonAsync(
             "/system/dlq/replay",
             new DlqReplayRequest(Ticket.Shared.Messaging.RabbitMqConstants.DeadLetterQueue, 10));
 
@@ -419,7 +476,8 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
             await db.SaveChangesAsync();
         }
 
-        var response = await _client.PostAsync("/system/outbox/retry-failed", null);
+        using var adminClient = await CreateAuthenticatedClientAsync("admin@eventticket.local", "Admin@Test2026!");
+        var response = await adminClient.PostAsync("/system/outbox/retry-failed", null);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
         using (var scope = _factory.Services.CreateScope())
@@ -480,9 +538,10 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
             await db.SaveChangesAsync();
         }
 
-        var response = await _client.PostAsJsonAsync(
+        using var custClient = await CreateAuthenticatedClientAsync();
+        var response = await custClient.PostAsJsonAsync(
             "/bookings",
-            new CreateBookingRequest(closedEventId, SampleUserId, 1));
+            new CreateBookingRequest(closedEventId, null, 1));
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
     }
@@ -519,10 +578,11 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
             await db.SaveChangesAsync();
         }
 
-        var cancelRes = await _client.PostAsync($"/bookings/{bookingId}/cancel", null);
+        using var custClient = await CreateAuthenticatedClientAsync();
+        var cancelRes = await custClient.PostAsync($"/bookings/{bookingId}/cancel", null);
         Assert.Equal(HttpStatusCode.OK, cancelRes.StatusCode);
 
-        var updated = await _client.GetFromJsonAsync<EventDetailDto>($"/events/{closedEventId}");
+        var updated = await custClient.GetFromJsonAsync<EventDetailDto>($"/events/{closedEventId}");
         Assert.NotNull(updated);
         Assert.Equal(10, updated.AvailableTickets);
     }
@@ -572,6 +632,9 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
     [Fact]
     public async Task AdminEndpoints_CreateUpdateToggleAndRejectInvalidTotalTickets()
     {
+        using var adminClient = await CreateAuthenticatedClientAsync("admin@eventticket.local", "Admin@Test2026!");
+        using var custClient = await CreateAuthenticatedClientAsync();
+
         var createReq = new UpsertEventRequest(
             "Test Event CRUD",
             "Nhà hát Test, Hà Nội",
@@ -583,7 +646,7 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
             "/images/events/concert-stage.jpg",
             true);
 
-        var createRes = await _client.PostAsJsonAsync("/admin/events", createReq);
+        var createRes = await adminClient.PostAsJsonAsync("/admin/events", createReq);
         Assert.Equal(HttpStatusCode.Created, createRes.StatusCode);
         var created = await createRes.Content.ReadFromJsonAsync<EventDetailDto>();
         Assert.NotNull(created);
@@ -593,28 +656,26 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
             Assert.True(created.IsOpen);
             Assert.Equal(10, created.AvailableTickets);
 
-            var adminList = await _client.GetFromJsonAsync<List<EventDetailDto>>("/admin/events?search=Test%20Event%20CRUD");
+            var adminList = await adminClient.GetFromJsonAsync<List<EventDetailDto>>("/admin/events?search=Test%20Event%20CRUD");
             Assert.NotNull(adminList);
             var listed = Assert.Single(adminList, e => e.Id == created.Id);
             Assert.Equal("Mô tả chi tiết test CRUD", listed.Description);
 
-            Guid testUserId;
             using (var scope = _factory.Services.CreateScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
                 var entity = await db.Events.FindAsync(created.Id);
                 Assert.NotNull(entity);
                 entity.AvailableTickets = 6; // 4 allocated
-                testUserId = await db.Users.OrderBy(u => u.Id).Select(u => u.Id).FirstAsync();
                 await db.SaveChangesAsync();
             }
 
-            var invalidUpdateRes = await _client.PutAsJsonAsync(
+            var invalidUpdateRes = await adminClient.PutAsJsonAsync(
                 $"/admin/events/{created.Id}",
                 createReq with { TotalTickets = 3 });
             Assert.Equal(HttpStatusCode.BadRequest, invalidUpdateRes.StatusCode);
 
-            var validUpdateRes = await _client.PutAsJsonAsync(
+            var validUpdateRes = await adminClient.PutAsJsonAsync(
                 $"/admin/events/{created.Id}",
                 createReq with { TotalTickets = 12, Price = 150000m });
             Assert.Equal(HttpStatusCode.OK, validUpdateRes.StatusCode);
@@ -624,19 +685,19 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
             Assert.Equal(8, updated.AvailableTickets);
             Assert.Equal(150000m, updated.Price);
 
-            var toggleOffRes = await _client.PatchAsync($"/admin/events/{created.Id}/toggle-open", null);
+            var toggleOffRes = await adminClient.PatchAsync($"/admin/events/{created.Id}/toggle-open", null);
             Assert.Equal(HttpStatusCode.OK, toggleOffRes.StatusCode);
             var toggledOff = await toggleOffRes.Content.ReadFromJsonAsync<EventDetailDto>();
             Assert.NotNull(toggledOff);
             Assert.False(toggledOff.IsOpen);
 
-            var closedBookRes = await _client.PostAsJsonAsync("/bookings", new CreateBookingRequest(
+            var closedBookRes = await custClient.PostAsJsonAsync("/bookings", new CreateBookingRequest(
                 created.Id,
-                testUserId,
+                null,
                 1));
             Assert.Equal(HttpStatusCode.Conflict, closedBookRes.StatusCode);
 
-            var toggleOnRes = await _client.PatchAsync($"/admin/events/{created.Id}/toggle-open", null);
+            var toggleOnRes = await adminClient.PatchAsync($"/admin/events/{created.Id}/toggle-open", null);
             Assert.Equal(HttpStatusCode.OK, toggleOnRes.StatusCode);
             var toggledOn = await toggleOnRes.Content.ReadFromJsonAsync<EventDetailDto>();
             Assert.NotNull(toggledOn);
@@ -658,6 +719,8 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
     [Fact]
     public async Task AdminEndpoints_RejectOversizedSchemaFieldsNegativeOrExcessivePriceAndUnsafeUrls()
     {
+        using var adminClient = await CreateAuthenticatedClientAsync("admin@eventticket.local", "Admin@Test2026!");
+
         var baseReq = new UpsertEventRequest(
             "Valid Title",
             "Hà Nội",
@@ -673,11 +736,13 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
         var longDesc = new string('D', 1001);
         var longImg = "/" + new string('x', 500);
 
-        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync("/admin/events", baseReq with { Venue = longVenue })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync("/admin/events", baseReq with { Description = longDesc })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync("/admin/events", baseReq with { ImageUrl = longImg })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync("/admin/events", baseReq with { ImageUrl = "/\\evil.com/x.jpg" })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync("/admin/events", baseReq with { Price = 1_500_000_000m })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await adminClient.PostAsJsonAsync("/admin/events", baseReq with { Venue = longVenue })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await adminClient.PostAsJsonAsync("/admin/events", baseReq with { Description = longDesc })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await adminClient.PostAsJsonAsync("/admin/events", baseReq with { ImageUrl = longImg })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await adminClient.PostAsJsonAsync("/admin/events", baseReq with { ImageUrl = "/\\evil.com/x.jpg" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await adminClient.PostAsJsonAsync("/admin/events", baseReq with { Price = 1_500_000_000m })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await adminClient.PostAsJsonAsync("/admin/events", baseReq with { MaxTicketsPerUser = -1 })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await adminClient.PostAsJsonAsync("/admin/events", baseReq with { MaxTicketsPerUser = 51 })).StatusCode);
         Assert.Null(Ticket.Shared.Messaging.EventImageCatalog.NormalizeSafeUrl("/\\evil.com/x.jpg"));
     }
 
@@ -726,20 +791,22 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
 
         try
         {
-            var dash = await _client.GetFromJsonAsync<AdminDashboardDto>("/admin/dashboard");
+            using var adminClient = await CreateAuthenticatedClientAsync("admin@eventticket.local", "Admin@Test2026!");
+
+            var dash = await adminClient.GetFromJsonAsync<AdminDashboardDto>("/admin/dashboard");
             Assert.NotNull(dash);
             Assert.True(dash.TotalEvents >= 20);
             Assert.True(dash.ConfirmedBookingsTickets >= 2);
             Assert.True(dash.TotalEstimatedRevenue >= 200000m);
             Assert.NotEmpty(dash.TopEvents);
 
-            var bookings = await _client.GetFromJsonAsync<List<BookingDetailDto>>(
+            var bookings = await adminClient.GetFromJsonAsync<List<BookingDetailDto>>(
                 "/admin/bookings?status=Confirmed&search=csv-inject-check");
             Assert.NotNull(bookings);
             var match = Assert.Single(bookings);
             Assert.Equal("csv-inject-check", match.CorrelationId);
 
-            var csvRes = await _client.GetAsync("/admin/bookings/export?status=Confirmed&search=csv-inject-check");
+            var csvRes = await adminClient.GetAsync("/admin/bookings/export?status=Confirmed&search=csv-inject-check");
             Assert.Equal(HttpStatusCode.OK, csvRes.StatusCode);
             var bytes = await csvRes.Content.ReadAsByteArrayAsync();
             Assert.True(bytes.Length > 3);
@@ -764,6 +831,142 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
             if (u is not null) cleanupDb.Users.Remove(u);
             await cleanupDb.SaveChangesAsync();
         }
+    }
+
+    [Fact]
+    public async Task EventQuotaSentinel_PersistsZeroAndDefault4_AndUserInheritsIdentityWithIdempotentRoles()
+    {
+        await using var conn = new SqliteConnection("Data Source=:memory:");
+        await conn.OpenAsync();
+        var options = new DbContextOptionsBuilder<TicketingDbContext>()
+            .UseSqlite(conn)
+            .Options;
+
+        await using var db = new TicketingDbContext(options);
+        await db.Database.EnsureCreatedAsync();
+
+        var defaultEv = new Event
+        {
+            Id = Guid.NewGuid(),
+            Title = "Default 4 Tickets Event",
+            Venue = "Hà Nội",
+            EventDate = DateTimeOffset.UtcNow.AddDays(5),
+            Category = "Concert",
+            TotalTickets = 20,
+            AvailableTickets = 20,
+            Price = 100000m
+        };
+
+        var lockedEv = new Event
+        {
+            Id = Guid.NewGuid(),
+            Title = "Locked Purchase Event",
+            Venue = "Hà Nội",
+            EventDate = DateTimeOffset.UtcNow.AddDays(6),
+            Category = "Concert",
+            TotalTickets = 20,
+            AvailableTickets = 20,
+            Price = 100000m,
+            MaxTicketsPerUser = 0
+        };
+
+        Assert.Equal(4, defaultEv.MaxTicketsPerUser);
+        db.Events.AddRange(defaultEv, lockedEv);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var loadedDefault = await db.Events.FindAsync(defaultEv.Id);
+        var loadedLocked = await db.Events.FindAsync(lockedEv.Id);
+
+        Assert.NotNull(loadedDefault);
+        Assert.NotNull(loadedLocked);
+        Assert.Equal(4, loadedDefault.MaxTicketsPerUser);
+        Assert.Equal(0, loadedLocked.MaxTicketsPerUser);
+        Assert.Equal("Admin", Ticket.Shared.Messaging.UserRoles.Admin);
+        Assert.Equal("Customer", Ticket.Shared.Messaging.UserRoles.Customer);
+    }
+
+    [Fact]
+    public async Task AuthAndRbac_AndPerEventQuota4_EnforcedOnApiAndAdminControls()
+    {
+        // Unauthenticated POST /bookings must be rejected (401)
+        var unauthBook = await _client.PostAsJsonAsync("/bookings", new CreateBookingRequest(SampleEventId, null, 1));
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthBook.StatusCode);
+
+        // Register a fresh customer account
+        var regEmail = $"cust-{Guid.NewGuid():N}@test.local";
+        var regRes = await _client.PostAsJsonAsync("/auth/register", new RegisterRequest(
+            "Khách Hàng Test", regEmail, "0911222333", "TestPass@123"));
+        Assert.Equal(HttpStatusCode.Created, regRes.StatusCode);
+        var regAuth = await regRes.Content.ReadFromJsonAsync<AuthResponse>();
+        Assert.NotNull(regAuth);
+        Assert.Equal("Customer", regAuth.Role);
+
+        using var custClient = _factory.CreateClient();
+        custClient.DefaultRequestHeaders.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", regAuth.AccessToken);
+
+        // Customer cannot call Admin endpoints (403)
+        Assert.Equal(HttpStatusCode.Forbidden, (await custClient.GetAsync("/admin/dashboard")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await custClient.GetAsync("/admin/users")).StatusCode);
+
+        // Customer cannot forge someone else's UserId (403)
+        var forgedRes = await custClient.PostAsJsonAsync("/bookings", new CreateBookingRequest(SampleEventId, SampleUserId, 1));
+        Assert.Equal(HttpStatusCode.Forbidden, forgedRes.StatusCode);
+
+        // Customer books 2 tickets -> confirmed -> books 2 more (4/4) -> 5th ticket rejected 409!
+        var b1Res = await custClient.PostAsJsonAsync("/bookings", new CreateBookingRequest(SampleEventId, null, 2));
+        Assert.Equal(HttpStatusCode.Accepted, b1Res.StatusCode);
+        var b1 = await b1Res.Content.ReadFromJsonAsync<CreateBookingResponse>();
+        Assert.NotNull(b1);
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            var entity = await db.Bookings.FirstAsync(b => b.Id == b1.BookingId);
+            entity.Status = BookingStatus.Confirmed;
+            await db.SaveChangesAsync();
+        }
+
+        var b2Res = await custClient.PostAsJsonAsync("/bookings", new CreateBookingRequest(SampleEventId, null, 2));
+        Assert.Equal(HttpStatusCode.Accepted, b2Res.StatusCode);
+        var b2 = await b2Res.Content.ReadFromJsonAsync<CreateBookingResponse>();
+        Assert.NotNull(b2);
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            var entity = await db.Bookings.FirstAsync(b => b.Id == b2.BookingId);
+            entity.Status = BookingStatus.Confirmed;
+            await db.SaveChangesAsync();
+        }
+
+        var overQuota = await custClient.PostAsJsonAsync("/bookings", new CreateBookingRequest(SampleEventId, null, 1));
+        Assert.Equal(HttpStatusCode.Conflict, overQuota.StatusCode);
+
+        // Login as Admin, raise SampleEvent MaxTicketsPerUser from 4 -> 6, then Customer can book +2!
+        var adminLoginRes = await _client.PostAsJsonAsync("/auth/login", new LoginRequest(
+            "admin@eventticket.local", "Admin@Test2026!"));
+        Assert.Equal(HttpStatusCode.OK, adminLoginRes.StatusCode);
+        var adminAuth = await adminLoginRes.Content.ReadFromJsonAsync<AuthResponse>();
+        Assert.NotNull(adminAuth);
+
+        using var adminClient = _factory.CreateClient();
+        adminClient.DefaultRequestHeaders.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", adminAuth.AccessToken);
+
+        var limitRes = await adminClient.PatchAsJsonAsync(
+            $"/admin/events/{SampleEventId}/purchase-limit",
+            new UpdatePurchaseLimitRequest(6));
+        Assert.Equal(HttpStatusCode.OK, limitRes.StatusCode);
+
+        var b3Res = await custClient.PostAsJsonAsync("/bookings", new CreateBookingRequest(SampleEventId, null, 2));
+        Assert.Equal(HttpStatusCode.Accepted, b3Res.StatusCode);
+
+        // Locking the user immediately revokes their active token on /bookings
+        var lockRes = await adminClient.PatchAsync($"/admin/users/{regAuth.UserId}/toggle-lock", null);
+        Assert.Equal(HttpStatusCode.OK, lockRes.StatusCode);
+        var afterLockRes = await custClient.PostAsJsonAsync("/bookings", new CreateBookingRequest(SecondEventId, null, 1));
+        Assert.True(afterLockRes.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden);
     }
 }
 
@@ -1085,58 +1288,5 @@ public class OutboxPublisherWorkerTests
         Assert.Equal(
             "/images/events/tech-summit.jpg",
             Ticket.Shared.Messaging.EventImageCatalog.ResolveFallbackUrl("javascript:alert(1)", "Hội thảo công nghệ"));
-    }
-
-    [Fact]
-    public async Task EventQuotaSentinel_PersistsZeroAndDefault4_AndUserInheritsIdentityWithIdempotentRoles()
-    {
-        await using var conn = new SqliteConnection("Data Source=:memory:");
-        await conn.OpenAsync();
-        var options = new DbContextOptionsBuilder<TicketingDbContext>()
-            .UseSqlite(conn)
-            .Options;
-
-        await using var db = new TicketingDbContext(options);
-        await db.Database.EnsureCreatedAsync();
-
-        var defaultEv = new Event
-        {
-            Id = Guid.NewGuid(),
-            Title = "Default 4 Tickets Event",
-            Venue = "Hà Nội",
-            EventDate = DateTimeOffset.UtcNow.AddDays(5),
-            Category = "Concert",
-            TotalTickets = 20,
-            AvailableTickets = 20,
-            Price = 100000m
-        };
-
-        var lockedEv = new Event
-        {
-            Id = Guid.NewGuid(),
-            Title = "Locked Purchase Event",
-            Venue = "Hà Nội",
-            EventDate = DateTimeOffset.UtcNow.AddDays(6),
-            Category = "Concert",
-            TotalTickets = 20,
-            AvailableTickets = 20,
-            Price = 100000m,
-            MaxTicketsPerUser = 0
-        };
-
-        Assert.Equal(4, defaultEv.MaxTicketsPerUser);
-        db.Events.AddRange(defaultEv, lockedEv);
-        await db.SaveChangesAsync();
-        db.ChangeTracker.Clear();
-
-        var loadedDefault = await db.Events.FindAsync(defaultEv.Id);
-        var loadedLocked = await db.Events.FindAsync(lockedEv.Id);
-
-        Assert.NotNull(loadedDefault);
-        Assert.NotNull(loadedLocked);
-        Assert.Equal(4, loadedDefault.MaxTicketsPerUser);
-        Assert.Equal(0, loadedLocked.MaxTicketsPerUser);
-        Assert.Equal("Admin", Ticket.Shared.Messaging.UserRoles.Admin);
-        Assert.Equal("Customer", Ticket.Shared.Messaging.UserRoles.Customer);
     }
 }

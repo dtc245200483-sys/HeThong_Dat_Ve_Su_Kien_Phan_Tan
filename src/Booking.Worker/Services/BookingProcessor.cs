@@ -109,31 +109,73 @@ public class BookingProcessor(
                 }
                 else
                 {
+                    // Atomically lock & deduct Events inventory first so concurrent workers serialize quota checks on the same event.
                     var affectedRows = await db.Events
-                        .Where(e => e.Id == message.EventId && e.IsOpen && e.AvailableTickets >= message.Quantity)
+                        .Where(e =>
+                            e.Id == message.EventId &&
+                            e.IsOpen &&
+                            e.MaxTicketsPerUser > 0 &&
+                            e.AvailableTickets >= message.Quantity)
                         .ExecuteUpdateAsync(setters => setters.SetProperty(
                             e => e.AvailableTickets,
                             e => e.AvailableTickets - message.Quantity), cancellationToken);
 
                     if (affectedRows > 0)
                     {
-                        booking.Status = BookingStatus.Confirmed;
-                        booking.RejectionReason = null;
-                        booking.ProcessedAt = now;
-                        outcome = BookingProcessOutcome.Confirmed;
+                        var maxPerUser = await db.Events
+                            .AsNoTracking()
+                            .Where(e => e.Id == message.EventId)
+                            .Select(e => e.MaxTicketsPerUser)
+                            .FirstOrDefaultAsync(cancellationToken);
+
+                        var confirmedQty = await db.Bookings
+                            .AsNoTracking()
+                            .Where(b =>
+                                b.EventId == message.EventId &&
+                                b.UserId == booking.UserId &&
+                                b.Status == BookingStatus.Confirmed &&
+                                b.Id != booking.Id)
+                            .SumAsync(b => (int?)b.Quantity, cancellationToken) ?? 0;
+
+                        if (maxPerUser <= 0 || confirmedQty + message.Quantity > maxPerUser)
+                        {
+                            await db.Events
+                                .Where(e => e.Id == message.EventId)
+                                .ExecuteUpdateAsync(setters => setters.SetProperty(
+                                    e => e.AvailableTickets,
+                                    e => e.AvailableTickets + message.Quantity > e.TotalTickets
+                                        ? e.TotalTickets
+                                        : e.AvailableTickets + message.Quantity), cancellationToken);
+
+                            booking.Status = BookingStatus.Rejected;
+                            booking.RejectionReason = maxPerUser <= 0
+                                ? "Sự kiện hiện tạm khóa quyền đặt mới cho tài khoản khách."
+                                : $"Vượt giới hạn tối đa {maxPerUser} vé mỗi tài khoản cho sự kiện này (đã mua {confirmedQty} vé).";
+                            booking.ProcessedAt = now;
+                            outcome = BookingProcessOutcome.Rejected;
+                        }
+                        else
+                        {
+                            booking.Status = BookingStatus.Confirmed;
+                            booking.RejectionReason = null;
+                            booking.ProcessedAt = now;
+                            outcome = BookingProcessOutcome.Confirmed;
+                        }
                     }
                     else
                     {
-                        var isStillOpen = await db.Events
+                        var evState = await db.Events
                             .AsNoTracking()
                             .Where(e => e.Id == message.EventId)
-                            .Select(e => (bool?)e.IsOpen)
+                            .Select(e => new { e.IsOpen, e.MaxTicketsPerUser })
                             .FirstOrDefaultAsync(cancellationToken);
 
                         booking.Status = BookingStatus.Rejected;
-                        booking.RejectionReason = isStillOpen == false
+                        booking.RejectionReason = evState is { IsOpen: false }
                             ? "Sự kiện đã tạm đóng bán vé."
-                            : $"Không đủ vé khả dụng cho sự kiện (yêu cầu {message.Quantity} vé).";
+                            : evState is { MaxTicketsPerUser: <= 0 }
+                                ? "Sự kiện hiện tạm khóa quyền đặt mới cho tài khoản khách."
+                                : $"Không đủ vé khả dụng cho sự kiện (yêu cầu {message.Quantity} vé).";
                         booking.ProcessedAt = now;
                         outcome = BookingProcessOutcome.Rejected;
                     }

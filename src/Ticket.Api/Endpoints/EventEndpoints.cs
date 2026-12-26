@@ -1,6 +1,9 @@
+using System.Security.Claims;
+using Ticket.Api.Auth;
 using Ticket.Api.Mapping;
 using Ticket.Shared.Data;
 using Ticket.Shared.DTOs;
+using Ticket.Shared.Entities;
 using Microsoft.EntityFrameworkCore;
 
 namespace Ticket.Api.Endpoints;
@@ -112,6 +115,79 @@ public static class EventEndpoints
         .WithName("GetPagedEvents")
         .WithSummary("Tra cứu danh sách sự kiện có phân trang, bộ lọc đa tiêu chí và metadata bộ lọc")
         .Produces<PagedEventsDto>(StatusCodes.Status200OK);
+
+        group.MapGet("/my-quotas", async (
+            HttpContext httpContext,
+            TicketingDbContext db,
+            CancellationToken ct) =>
+        {
+            var currentUserId = httpContext.User.GetUserId();
+            if (!currentUserId.HasValue)
+            {
+                return Results.Unauthorized();
+            }
+
+            var usedMap = await db.Bookings
+                .AsNoTracking()
+                .Where(b => b.UserId == currentUserId.Value &&
+                            (b.Status == BookingStatus.Pending || b.Status == BookingStatus.Confirmed))
+                .GroupBy(b => b.EventId)
+                .Select(g => new { EventId = g.Key, Used = g.Sum(x => x.Quantity) })
+                .ToDictionaryAsync(x => x.EventId, x => x.Used, ct);
+
+            return Results.Ok(usedMap);
+        })
+        .RequireAuthorization()
+        .WithName("GetMyEventQuotas")
+        .WithSummary("Lấy số vé đang giữ/đã mua theo từng sự kiện của tài khoản đang đăng nhập")
+        .Produces<Dictionary<Guid, int>>(StatusCodes.Status200OK);
+
+        group.MapGet("/{id:guid}/my-quota", async (
+            Guid id,
+            HttpContext httpContext,
+            TicketingDbContext db,
+            CancellationToken ct) =>
+        {
+            var currentUserId = httpContext.User.GetUserId();
+            if (!currentUserId.HasValue)
+            {
+                return Results.Unauthorized();
+            }
+
+            var ev = await db.Events
+                .AsNoTracking()
+                .Where(e => e.Id == id)
+                .Select(e => new { e.Id, e.IsOpen, e.MaxTicketsPerUser, e.AvailableTickets })
+                .FirstOrDefaultAsync(ct);
+
+            if (ev is null)
+            {
+                return Results.NotFound(new { error = $"Không tìm thấy sự kiện với ID '{id}'." });
+            }
+
+            var usedTickets = await db.Bookings
+                .AsNoTracking()
+                .Where(b => b.UserId == currentUserId.Value &&
+                            b.EventId == id &&
+                            (b.Status == BookingStatus.Pending || b.Status == BookingStatus.Confirmed))
+                .SumAsync(b => (int?)b.Quantity, ct) ?? 0;
+
+            var remainingAllowance = Math.Max(0, ev.MaxTicketsPerUser - usedTickets);
+            var canPurchase = ev.IsOpen && ev.AvailableTickets > 0 && ev.MaxTicketsPerUser > 0 && remainingAllowance > 0;
+
+            return Results.Ok(new EventUserQuotaDto(
+                ev.Id,
+                usedTickets,
+                ev.MaxTicketsPerUser,
+                remainingAllowance,
+                ev.IsOpen,
+                canPurchase));
+        })
+        .RequireAuthorization()
+        .WithName("GetMyEventQuota")
+        .WithSummary("Kiểm tra số vé đã đặt và hạn mức còn lại của tài khoản cho một sự kiện")
+        .Produces<EventUserQuotaDto>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status404NotFound);
 
         group.MapGet("/{id:guid}", async (
             Guid id,

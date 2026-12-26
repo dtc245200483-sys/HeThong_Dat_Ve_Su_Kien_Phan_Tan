@@ -55,6 +55,15 @@ public record UpsertEventRequest(
 
 public record UpdatePurchaseLimitRequest(int MaxTicketsPerUser);
 
+public record EventUserQuotaDto(
+    Guid EventId,
+    int UsedTickets,
+    int MaxTicketsPerUser,
+    int RemainingAllowance,
+    bool IsOpen,
+    bool CanPurchase
+);
+
 public record EventSalesStatDto(
     Guid EventId,
     string Title,

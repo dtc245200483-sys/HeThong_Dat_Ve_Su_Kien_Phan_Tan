@@ -1,12 +1,20 @@
+using System.Security.Claims;
+using System.Text;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
+using Microsoft.OpenApi;
+using Serilog;
+using Ticket.Api.Auth;
 using Ticket.Api.Endpoints;
 using Ticket.Api.Hubs;
 using Ticket.Api.Messaging;
 using Ticket.Api.Middleware;
 using Ticket.Shared.Data;
+using Ticket.Shared.Entities;
 using Ticket.Shared.Messaging;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.OpenApi;
-using Serilog;
 
 if (args.Contains("--healthcheck", StringComparer.OrdinalIgnoreCase))
 {
@@ -54,6 +62,111 @@ if (!builder.Environment.IsEnvironment("Testing"))
     builder.Services.AddHostedService<RealtimeNotificationWorker>();
 }
 
+builder.Services.Configure<JwtOptions>(
+    builder.Configuration.GetSection(JwtOptions.SectionName));
+builder.Services.Configure<SeedOptions>(
+    builder.Configuration.GetSection(SeedOptions.SectionName));
+builder.Services.Configure<AuthSecurityOptions>(
+    builder.Configuration.GetSection(AuthSecurityOptions.SectionName));
+builder.Services.AddScoped<JwtTokenService>();
+
+var jwtSection = builder.Configuration.GetSection(JwtOptions.SectionName);
+var jwtKey = jwtSection["Key"] ?? string.Empty;
+var jwtIssuer = jwtSection["Issuer"] ?? "Ticket.Api";
+var jwtAudience = jwtSection["Audience"] ?? "Ticket.Client";
+
+var seedSection = builder.Configuration.GetSection(SeedOptions.SectionName);
+if (!builder.Environment.IsDevelopment() && !builder.Environment.IsEnvironment("Testing"))
+{
+    if (Encoding.UTF8.GetByteCount(jwtKey) < 32)
+    {
+        throw new InvalidOperationException("Jwt:Key must be at least 32 bytes in non-development environments.");
+    }
+
+    if (string.IsNullOrWhiteSpace(seedSection["DemoPassword"]) ||
+        string.IsNullOrWhiteSpace(seedSection["AdminPassword"]))
+    {
+        throw new InvalidOperationException("Seed:DemoPassword and Seed:AdminPassword must be configured in non-development environments.");
+    }
+}
+
+if (Encoding.UTF8.GetByteCount(jwtKey) < 32)
+{
+    throw new InvalidOperationException("Jwt:Key must be configured and at least 32 bytes long.");
+}
+
+builder.Services
+    .AddIdentityCore<User>(options =>
+    {
+        options.Password.RequireDigit = true;
+        options.Password.RequireLowercase = true;
+        options.Password.RequireUppercase = false;
+        options.Password.RequireNonAlphanumeric = false;
+        options.Password.RequiredLength = 6;
+        options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
+        options.Lockout.MaxFailedAccessAttempts = 5;
+        options.Lockout.AllowedForNewUsers = true;
+        options.User.RequireUniqueEmail = true;
+    })
+    .AddRoles<IdentityRole<Guid>>()
+    .AddEntityFrameworkStores<TicketingDbContext>()
+    .AddDefaultTokenProviders();
+
+builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = jwtIssuer,
+            ValidateAudience = true,
+            ValidAudience = jwtAudience,
+            ValidateLifetime = true,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
+            ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
+            ClockSkew = TimeSpan.FromMinutes(1)
+        };
+
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                if (context.Request.Query.TryGetValue("access_token", out var accessToken) &&
+                    !string.IsNullOrWhiteSpace(accessToken) &&
+                    context.HttpContext.Request.Path.StartsWithSegments("/hubs/tickets"))
+                {
+                    context.Token = accessToken;
+                }
+
+                return Task.CompletedTask;
+            },
+            OnTokenValidated = async context =>
+            {
+                var userId = context.Principal?.GetUserId();
+                var stampClaim = context.Principal?.FindFirstValue("security_stamp");
+                if (!userId.HasValue || string.IsNullOrEmpty(stampClaim))
+                {
+                    context.Fail("Token thiếu thông tin định danh.");
+                    return;
+                }
+
+                var userManager = context.HttpContext.RequestServices.GetRequiredService<UserManager<User>>();
+                var user = await userManager.FindByIdAsync(userId.Value.ToString());
+                if (user is null ||
+                    !string.Equals(user.SecurityStamp ?? string.Empty, stampClaim, StringComparison.Ordinal) ||
+                    await userManager.IsLockedOutAsync(user))
+                {
+                    context.Fail("Tài khoản đã bị khóa hoặc phiên đăng nhập đã bị thu hồi.");
+                }
+            }
+        };
+    });
+
+builder.Services.AddAuthorizationBuilder()
+    .AddPolicy("AdminOnly", policy => policy.RequireRole(UserRoles.Admin));
+
 builder.Services.AddSignalR();
 
 builder.Services.AddEndpointsApiExplorer();
@@ -67,13 +180,33 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
+var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();
 builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy =>
-        policy.SetIsOriginAllowed(_ => true)
-              .AllowAnyMethod()
-              .AllowAnyHeader()
-              .AllowCredentials());
+    {
+        if (allowedOrigins is { Length: > 0 })
+        {
+            policy.WithOrigins(allowedOrigins)
+                  .AllowAnyMethod()
+                  .AllowAnyHeader()
+                  .AllowCredentials();
+        }
+        else if (builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"))
+        {
+            policy.SetIsOriginAllowed(_ => true)
+                  .AllowAnyMethod()
+                  .AllowAnyHeader()
+                  .AllowCredentials();
+        }
+        else
+        {
+            policy.WithOrigins("http://localhost:5001", "http://ticket-client:8080")
+                  .AllowAnyMethod()
+                  .AllowAnyHeader()
+                  .AllowCredentials();
+        }
+    });
 });
 
 var app = builder.Build();
@@ -81,6 +214,8 @@ var app = builder.Build();
 await SeedDatabaseWithRetryAsync(app);
 
 app.UseCors();
+app.UseAuthentication();
+app.UseAuthorization();
 app.UseMiddleware<CorrelationIdMiddleware>();
 
 if (app.Configuration.GetValue("Swagger:Enabled", true))
@@ -127,6 +262,7 @@ app.MapGet("/health", async (
 .WithTags("Health")
 .WithSummary("Kiểm tra tình trạng kết nối SQL Server, RabbitMQ và hàng đợi Outbox");
 
+app.MapAuthEndpoints();
 app.MapEventEndpoints();
 app.MapUserEndpoints();
 app.MapBookingEndpoints();
@@ -145,12 +281,15 @@ static async Task SeedDatabaseWithRetryAsync(WebApplication app)
     using var scope = app.Services.CreateScope();
     var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("DatabaseSeeder");
     var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+    var userManager = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+    var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
+    var seedOptions = scope.ServiceProvider.GetRequiredService<IOptions<SeedOptions>>().Value;
 
     for (var attempt = 1; attempt <= maxAttempts; attempt++)
     {
         try
         {
-            await DatabaseSeeder.SeedAsync(db);
+            await DatabaseSeeder.SeedAsync(db, userManager, roleManager, seedOptions);
             logger.LogInformation("Database initialized and seeded successfully.");
             return;
         }
@@ -165,6 +304,10 @@ static async Task SeedDatabaseWithRetryAsync(WebApplication app)
         catch (Exception ex)
         {
             logger.LogError(ex, "Could not seed database after {Attempts} attempts.", attempt);
+            if (app.Environment.IsEnvironment("Testing") || !app.Environment.IsDevelopment())
+            {
+                throw;
+            }
             return;
         }
     }

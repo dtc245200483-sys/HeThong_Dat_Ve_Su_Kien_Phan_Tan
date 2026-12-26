@@ -10,7 +10,9 @@ public static class SystemEndpoints
 {
     public static IEndpointRouteBuilder MapSystemEndpoints(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/system").WithTags("System");
+        var group = app.MapGroup("/system")
+            .WithTags("System")
+            .RequireAuthorization("AdminOnly");
 
         group.MapGet("/overview", async (
             TicketingDbContext db,

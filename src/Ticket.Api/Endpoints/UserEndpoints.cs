@@ -1,3 +1,4 @@
+using Ticket.Api.Auth;
 using Ticket.Api.Mapping;
 using Ticket.Shared.Data;
 using Ticket.Shared.DTOs;
@@ -10,7 +11,7 @@ public static class UserEndpoints
 {
     public static IEndpointRouteBuilder MapUserEndpoints(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/users").WithTags("Users");
+        var group = app.MapGroup("/users").WithTags("Users").RequireAuthorization();
 
         group.MapGet("/", async (TicketingDbContext db, CancellationToken ct) =>
         {
@@ -21,16 +22,31 @@ public static class UserEndpoints
 
             return Results.Ok(users.Select(u => u.ToSummaryDto()).ToList());
         })
+        .RequireAuthorization("AdminOnly")
         .WithName("GetUsers")
-        .WithSummary("Lấy danh sách người dùng")
+        .WithSummary("Lấy danh sách người dùng (Admin)")
         .Produces<List<UserSummaryDto>>(StatusCodes.Status200OK);
 
         group.MapGet("/{userId:guid}/bookings", async (
             Guid userId,
             string? status,
+            HttpContext httpContext,
             TicketingDbContext db,
             CancellationToken ct) =>
         {
+            var currentUserId = httpContext.User.GetUserId();
+            if (!currentUserId.HasValue)
+            {
+                return Results.Unauthorized();
+            }
+
+            if (userId != currentUserId.Value && !httpContext.User.IsAdmin())
+            {
+                return Results.Json(
+                    new { error = "Bạn chỉ có quyền xem danh sách vé đặt của chính mình." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
             var userExists = await db.Users.AsNoTracking().AnyAsync(u => u.Id == userId, ct);
             if (!userExists)
             {
