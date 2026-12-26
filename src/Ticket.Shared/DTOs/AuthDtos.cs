@@ -19,7 +19,8 @@ public record AuthResponse(
     string PhoneNumber,
     string Role,
     string AccessToken,
-    DateTimeOffset ExpiresAt
+    DateTimeOffset ExpiresAt,
+    string? SignalRToken = null
 );
 
 public record ForgotPasswordRequest(string Email);

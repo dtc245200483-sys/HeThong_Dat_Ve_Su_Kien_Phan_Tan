@@ -53,10 +53,18 @@ public static class AuthSessionHelper
             AllowRefresh = false
         };
 
-        props.StoreTokens([
-            new AuthenticationToken { Name = "access_token", Value = auth.AccessToken },
-            new AuthenticationToken { Name = "expires_at", Value = auth.ExpiresAt.ToString("O") }
-        ]);
+        var tokens = new List<AuthenticationToken>
+        {
+            new() { Name = "access_token", Value = auth.AccessToken },
+            new() { Name = "expires_at", Value = auth.ExpiresAt.ToString("O") }
+        };
+
+        if (!string.IsNullOrWhiteSpace(auth.SignalRToken))
+        {
+            tokens.Add(new AuthenticationToken { Name = "signalr_token", Value = auth.SignalRToken });
+        }
+
+        props.StoreTokens(tokens);
 
         await httpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal, props);
     }
@@ -65,6 +73,7 @@ public static class AuthSessionHelper
     {
         var authResult = await httpContext.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         var accessToken = authResult.Properties?.GetTokenValue("access_token");
+        var signalRToken = authResult.Properties?.GetTokenValue("signalr_token");
         var expiresAtRaw = authResult.Properties?.GetTokenValue("expires_at");
 
         if (string.IsNullOrWhiteSpace(accessToken))
@@ -83,7 +92,8 @@ public static class AuthSessionHelper
             profile.PhoneNumber,
             profile.Role,
             accessToken,
-            expiresAt));
+            expiresAt,
+            signalRToken));
     }
 
     public static Guid? GetCurrentUserId(this ClaimsPrincipal? principal)

@@ -130,7 +130,9 @@
                             @if (b.Status == "Confirmed")
                             {
                                 <form method="post" asp-page-handler="Cancel"
-                                      data-confirm-message="Xác nhận hủy @b.Quantity vé của sự kiện '@b.EventTitle' và hoàn lại số lượng vé về kho?">
+                                      data-confirm-message="Xác nhận hủy @b.Quantity vé của sự kiện '@b.EventTitle' và hoàn lại số lượng vé về kho?"
+                                      data-confirm-ok="Xác nhận hủy vé"
+                                      data-confirm-variant="danger">
                                     <input type="hidden" name="id" value="@b.Id" />
                                     <input type="hidden" name="status" value="@Model.Status" />
                                     <button type="submit" class="btn btn-sm btn-outline-danger">

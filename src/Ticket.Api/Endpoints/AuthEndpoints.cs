@@ -37,9 +37,9 @@ public static class AuthEndpoints
                 return Results.BadRequest(new { error = "Địa chỉ email không hợp lệ." });
             }
 
-            if (phone.Length > 20)
+            if (!PhoneNumberValidator.IsValidOptional(phone))
             {
-                return Results.BadRequest(new { error = "Số điện thoại tối đa 20 ký tự." });
+                return Results.BadRequest(new { error = PhoneNumberValidator.ErrorMessage });
             }
 
             if (string.IsNullOrWhiteSpace(req.Password) || req.Password.Length < 6)
@@ -168,7 +168,8 @@ public static class AuthEndpoints
             if (user is not null && !await userManager.IsLockedOutAsync(user))
             {
                 var token = await userManager.GeneratePasswordResetTokenAsync(user);
-                if (env.IsDevelopment() || authOptions.Value.ExposeDemoResetToken)
+                var isAdmin = await userManager.IsInRoleAsync(user, UserRoles.Admin);
+                if (!isAdmin && (env.IsDevelopment() || env.IsEnvironment("Testing")))
                 {
                     exposedToken = token;
                 }
@@ -268,9 +269,9 @@ public static class AuthEndpoints
                 return Results.BadRequest(new { error = "Họ tên không được để trống và tối đa 150 ký tự." });
             }
 
-            if (phone.Length > 20)
+            if (!PhoneNumberValidator.IsValidOptional(phone))
             {
-                return Results.BadRequest(new { error = "Số điện thoại tối đa 20 ký tự." });
+                return Results.BadRequest(new { error = PhoneNumberValidator.ErrorMessage });
             }
 
             var user = await userManager.FindByIdAsync(userId.Value.ToString());

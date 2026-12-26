@@ -7,7 +7,7 @@
     var isAdmin = User.IsInRole(UserRoles.Admin);
     var displayName = User.Identity?.Name ?? "Tài khoản";
     var hubToken = isAuthenticated
-        ? await Context.GetTokenAsync(CookieAuthenticationDefaults.AuthenticationScheme, "access_token")
+        ? await Context.GetTokenAsync(CookieAuthenticationDefaults.AuthenticationScheme, "signalr_token")
         : null;
 }
 <!DOCTYPE html>
@@ -168,11 +168,11 @@
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
                 </div>
                 <div class="modal-body text-secondary pt-1" id="etConfirmMessage">
-                    Bạn có chắc muốn hủy vé này không?
+                    Bạn có chắc muốn thực hiện thao tác này không?
                 </div>
                 <div class="modal-footer border-0 pt-2">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Quay lại</button>
-                    <button type="button" class="btn btn-danger fw-semibold" id="etConfirmSubmitBtn">Xác nhận hủy vé</button>
+                    <button type="button" class="btn btn-danger fw-semibold" id="etConfirmSubmitBtn">Xác nhận</button>
                 </div>
             </div>
         </div>

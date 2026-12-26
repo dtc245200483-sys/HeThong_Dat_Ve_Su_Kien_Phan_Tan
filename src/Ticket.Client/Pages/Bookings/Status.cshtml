@@ -192,7 +192,9 @@
                 @if (isConfirmed)
                 {
                     <form method="post" asp-page-handler="Cancel" asp-route-id="@b.Id"
-                          data-confirm-message="Xác nhận hủy vé này và hoàn lại @b.Quantity vé về cho sự kiện '@b.EventTitle'?">
+                          data-confirm-message="Xác nhận hủy vé này và hoàn lại @b.Quantity vé về cho sự kiện '@b.EventTitle'?"
+                          data-confirm-ok="Xác nhận hủy vé"
+                          data-confirm-variant="danger">
                         <button type="submit" class="btn btn-outline-danger">
                             Hủy vé
                         </button>

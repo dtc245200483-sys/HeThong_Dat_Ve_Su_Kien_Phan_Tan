@@ -59,15 +59,40 @@ public sealed class JwtTokenService(IOptions<JwtOptions> options)
             new SymmetricSecurityKey(keyBytes),
             SecurityAlgorithms.HmacSha256);
 
+        var apiClaims = new List<Claim>(claims)
+        {
+            new("token_use", "api")
+        };
+
         var token = new JwtSecurityToken(
             issuer: opts.Issuer,
             audience: opts.Audience,
-            claims: claims,
+            claims: apiClaims,
             notBefore: now.UtcDateTime,
             expires: expiresAt.UtcDateTime,
             signingCredentials: credentials);
 
+        var signalRClaims = new List<Claim>
+        {
+            new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
+            new(ClaimTypes.NameIdentifier, user.Id.ToString()),
+            new(ClaimTypes.Role, normalizedRole),
+            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N")),
+            new("security_stamp", user.SecurityStamp ?? string.Empty),
+            new("token_use", "signalr")
+        };
+
+        var signalRExpires = now.AddMinutes(Math.Min(60, Math.Clamp(opts.ExpiryMinutes, 5, 1440)));
+        var signalRJwt = new JwtSecurityToken(
+            issuer: opts.Issuer,
+            audience: opts.Audience,
+            claims: signalRClaims,
+            notBefore: now.UtcDateTime,
+            expires: signalRExpires.UtcDateTime,
+            signingCredentials: credentials);
+
         var jwt = new JwtSecurityTokenHandler().WriteToken(token);
+        var signalRToken = new JwtSecurityTokenHandler().WriteToken(signalRJwt);
 
         return new AuthResponse(
             UserId: user.Id,
@@ -76,7 +101,8 @@ public sealed class JwtTokenService(IOptions<JwtOptions> options)
             PhoneNumber: user.PhoneNumber ?? string.Empty,
             Role: normalizedRole,
             AccessToken: jwt,
-            ExpiresAt: expiresAt);
+            ExpiresAt: expiresAt,
+            SignalRToken: signalRToken);
     }
 }
 

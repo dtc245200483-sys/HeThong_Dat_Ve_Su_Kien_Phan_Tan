@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Ticket.Client.Services;
 using Ticket.Shared.DTOs;
+using Ticket.Shared.Messaging;
 
 namespace Ticket.Client.Pages.Account;
 
@@ -38,6 +39,13 @@ public class ProfileModel(TicketApiClient apiClient) : PageModel
         if (string.IsNullOrWhiteSpace(ProfileForm.FullName) || ProfileForm.FullName.Trim().Length > 150)
         {
             ErrorMessage = "Họ tên không được để trống và tối đa 150 ký tự.";
+            await LoadProfileAsync(ct);
+            return Page();
+        }
+
+        if (!PhoneNumberValidator.IsValidOptional(ProfileForm.PhoneNumber))
+        {
+            ErrorMessage = PhoneNumberValidator.ErrorMessage;
             await LoadProfileAsync(ct);
             return Page();
         }

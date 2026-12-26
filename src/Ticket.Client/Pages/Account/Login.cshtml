@@ -87,15 +87,18 @@
     </div>
 </div>
 
-@section Scripts {
-    <script>
-        document.querySelectorAll('[data-demo-email]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-                const emailInput = document.getElementById('loginEmail');
-                const passInput = document.getElementById('loginPassword');
-                if (emailInput) emailInput.value = btn.getAttribute('data-demo-email') || '';
-                if (passInput) passInput.value = btn.getAttribute('data-demo-pass') || '';
+@if (Model.ShowDemoPanel)
+{
+    @section Scripts {
+        <script>
+            document.querySelectorAll('[data-demo-email]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    const emailInput = document.getElementById('loginEmail');
+                    const passInput = document.getElementById('loginPassword');
+                    if (emailInput) emailInput.value = btn.getAttribute('data-demo-email') || '';
+                    if (passInput) passInput.value = btn.getAttribute('data-demo-pass') || '';
+                });
             });
-        });
-    </script>
+        </script>
+    }
 }

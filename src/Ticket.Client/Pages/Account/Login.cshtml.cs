@@ -20,7 +20,7 @@ public class LoginModel(
     public string? ErrorMessage { get; private set; }
 
     public bool ShowDemoPanel =>
-        (environment.IsDevelopment() || configuration.GetValue<bool>("Auth:ShowDemoCredentials")) &&
+        environment.IsDevelopment() &&
         (!string.IsNullOrWhiteSpace(DemoCustomerPassword) || !string.IsNullOrWhiteSpace(DemoAdminPassword));
 
     public string DemoCustomerEmail => "an.nv@ictu.edu.vn";

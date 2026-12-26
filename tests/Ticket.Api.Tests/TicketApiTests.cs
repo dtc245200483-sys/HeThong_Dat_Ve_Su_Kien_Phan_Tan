@@ -1023,6 +1023,13 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
         Assert.Equal(HttpStatusCode.BadRequest, (await adminClient.PatchAsync($"/admin/users/{adminSelf.UserId}/toggle-lock", null)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await adminClient.PutAsJsonAsync($"/admin/users/{adminSelf.UserId}/role", new UpdateUserRoleRequest("Customer"))).StatusCode);
 
+        // Forgot-password must never expose reset token for Admin accounts
+        var adminForgotRes = await _client.PostAsJsonAsync("/auth/forgot-password", new ForgotPasswordRequest("admin@eventticket.local"));
+        Assert.Equal(HttpStatusCode.OK, adminForgotRes.StatusCode);
+        var adminForgotPayload = await adminForgotRes.Content.ReadFromJsonAsync<ForgotPasswordResponse>();
+        Assert.NotNull(adminForgotPayload);
+        Assert.Null(adminForgotPayload.DemoResetToken);
+
         using var promotedUserBefore = await CreateAuthenticatedClientAsync(email, "FinalPass789!");
         var promoteRes = await adminClient.PutAsJsonAsync($"/admin/users/{auth1.UserId}/role", new UpdateUserRoleRequest("Admin"));
         Assert.Equal(HttpStatusCode.OK, promoteRes.StatusCode);
@@ -1053,6 +1060,55 @@ public class TicketApiTests : IClassFixture<TicketApiFactory>
                 $"/admin/events/{SecondEventId}/purchase-limit",
                 new UpdatePurchaseLimitRequest(4));
         }
+    }
+
+    [Fact]
+    public async Task Auth_SignalRToken_IsScopedOnlyToSignalRHub_AndRejectedOnRestEndpoints()
+    {
+        var loginRes = await _client.PostAsJsonAsync("/auth/login", new LoginRequest(
+            "admin@eventticket.local",
+            "Admin@Test2026!"));
+        Assert.Equal(HttpStatusCode.OK, loginRes.StatusCode);
+
+        var auth = await loginRes.Content.ReadFromJsonAsync<AuthResponse>();
+        Assert.NotNull(auth);
+        Assert.False(string.IsNullOrWhiteSpace(auth.SignalRToken));
+        Assert.NotEqual(auth.AccessToken, auth.SignalRToken);
+
+        using var hubOnlyClient = _factory.CreateClient();
+        hubOnlyClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.SignalRToken);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await hubOnlyClient.GetAsync("/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await hubOnlyClient.GetAsync("/bookings/mine")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await hubOnlyClient.GetAsync("/admin/dashboard")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await hubOnlyClient.GetAsync("/system/overview")).StatusCode);
+
+        var negotiateRes = await hubOnlyClient.PostAsync(
+            $"/hubs/tickets/negotiate?negotiateVersion=1&access_token={Uri.EscapeDataString(auth.SignalRToken)}",
+            null);
+        Assert.Equal(HttpStatusCode.OK, negotiateRes.StatusCode);
+    }
+
+    [Fact]
+    public async Task Auth_RegisterAndProfile_RejectInvalidPhoneNumbers()
+    {
+        var badReg = await _client.PostAsJsonAsync("/auth/register", new RegisterRequest(
+            "Phone Checker",
+            $"badphone.{Guid.NewGuid():N}@example.com",
+            "abc-notaphone!",
+            "TestPass123!"));
+        Assert.Equal(HttpStatusCode.BadRequest, badReg.StatusCode);
+
+        var shortReg = await _client.PostAsJsonAsync("/auth/register", new RegisterRequest(
+            "Phone Checker",
+            $"shortphone.{Guid.NewGuid():N}@example.com",
+            "123",
+            "TestPass123!"));
+        Assert.Equal(HttpStatusCode.BadRequest, shortReg.StatusCode);
+
+        using var authedClient = await CreateAuthenticatedClientAsync();
+        var badProfile = await authedClient.PutAsJsonAsync("/auth/me", new UpdateProfileRequest("Nguyễn Văn An", "bad!phone#"));
+        Assert.Equal(HttpStatusCode.BadRequest, badProfile.StatusCode);
     }
 }
 

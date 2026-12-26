@@ -52,6 +52,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (modalMessage) {
                     modalMessage.textContent = form.getAttribute('data-confirm-message') || 'Bạn có chắc muốn thực hiện thao tác này?';
                 }
+                if (modalConfirmBtn) {
+                    modalConfirmBtn.textContent = form.getAttribute('data-confirm-ok') || 'Xác nhận';
+                    const variant = form.getAttribute('data-confirm-variant') || 'danger';
+                    modalConfirmBtn.className = `btn btn-${variant} fw-semibold`;
+                }
                 if (isHiding) {
                     reopenRequested = true;
                 } else {

@@ -89,6 +89,12 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
             return RedirectToPage("/Account/Login", new { returnUrl = Url.Page("/Index", BuildRouteValues()) });
         }
 
+        if (!ModelState.IsValid || quantity < 1)
+        {
+            TempData["ErrorMessage"] = "Số lượng vé phải là số nguyên dương từ 1 trở lên.";
+            return RedirectToPage(BuildRouteValues());
+        }
+
         var result = await apiClient.CreateBookingAsync(
             new CreateBookingRequest(eventId, null, quantity), ct);
 

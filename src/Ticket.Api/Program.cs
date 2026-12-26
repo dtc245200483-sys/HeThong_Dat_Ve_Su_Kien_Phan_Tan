@@ -144,6 +144,14 @@ builder.Services
             },
             OnTokenValidated = async context =>
             {
+                var tokenUse = context.Principal?.FindFirstValue("token_use");
+                if (string.Equals(tokenUse, "signalr", StringComparison.OrdinalIgnoreCase) &&
+                    !context.HttpContext.Request.Path.StartsWithSegments("/hubs/tickets"))
+                {
+                    context.Fail("Token chỉ có hiệu lực cho kết nối SignalR.");
+                    return;
+                }
+
                 var userId = context.Principal?.GetUserId();
                 var stampClaim = context.Principal?.FindFirstValue("security_stamp");
                 if (!userId.HasValue || string.IsNullOrEmpty(stampClaim))

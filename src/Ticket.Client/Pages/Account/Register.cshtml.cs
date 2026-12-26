@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Ticket.Client.Services;
 using Ticket.Shared.DTOs;
+using Ticket.Shared.Messaging;
 
 namespace Ticket.Client.Pages.Account;
 
@@ -31,6 +32,12 @@ public class RegisterModel(TicketApiClient apiClient) : PageModel
         if (!ModelState.IsValid)
         {
             ErrorMessage = "Vui lòng kiểm tra lại các trường thông tin đăng ký.";
+            return Page();
+        }
+
+        if (!PhoneNumberValidator.IsValidOptional(Input.PhoneNumber))
+        {
+            ErrorMessage = PhoneNumberValidator.ErrorMessage;
             return Page();
         }
 
