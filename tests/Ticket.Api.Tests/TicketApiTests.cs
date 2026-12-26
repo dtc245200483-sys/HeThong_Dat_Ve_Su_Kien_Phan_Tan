@@ -758,4 +758,22 @@ public class OutboxPublisherWorkerTests
             Assert.False(second.IsFailed);
         }
     }
+
+    [Fact]
+    public void EventImageCatalog_ProvidesValidLocalPresetsAndCategoryFallbacks()
+    {
+        Assert.Equal(10, Ticket.Shared.Messaging.EventImageCatalog.DefaultPresets.Count);
+        Assert.All(Ticket.Shared.Messaging.EventImageCatalog.DefaultPresets, p =>
+            Assert.StartsWith("/images/events/", p.Url));
+
+        Assert.Equal(
+            "/images/events/concert-stage.jpg",
+            Ticket.Shared.Messaging.EventImageCatalog.ResolveFallbackUrl(null, "Concert"));
+        Assert.Equal(
+            "/images/events/custom.jpg",
+            Ticket.Shared.Messaging.EventImageCatalog.ResolveFallbackUrl("  /images/events/custom.jpg  ", "Concert"));
+        Assert.Equal(
+            "/images/events/tech-summit.jpg",
+            Ticket.Shared.Messaging.EventImageCatalog.ResolveFallbackUrl("javascript:alert(1)", "Hội thảo công nghệ"));
+    }
 }
