@@ -15,6 +15,7 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
 
     public List<EventSummaryDto> Events { get; private set; } = [];
     public List<EventSummaryDto> FeaturedEvents { get; private set; } = [];
+    public EventSummaryDto? CategorySpotlight { get; private set; }
     public EventSummaryDto? FeaturedEvent => FeaturedEvents.FirstOrDefault();
     public Dictionary<Guid, int> MyQuotas { get; private set; } = [];
     public List<string> Categories { get; private set; } = [];
@@ -204,10 +205,23 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
         if (catalogResult.IsSuccess && catalogResult.Data is not null)
         {
             var allEvents = catalogResult.Data;
-            TotalCatalogEvents = allEvents.Count;
-            TotalOpenEvents = allEvents.Count(e => e.IsOpen && e.AvailableTickets > 0);
-            TotalCatalogAvailableTickets = allEvents.Where(e => e.IsOpen).Sum(e => Math.Max(0, e.AvailableTickets));
+            var hasCategory = !string.IsNullOrWhiteSpace(Category);
+            var scopeEvents = hasCategory
+                ? allEvents.Where(e => string.Equals(e.Category, Category!.Trim(), StringComparison.OrdinalIgnoreCase)).ToList()
+                : allEvents;
+
+            TotalCatalogEvents = scopeEvents.Count;
+            TotalOpenEvents = scopeEvents.Count(e => e.IsOpen && e.AvailableTickets > 0);
+            TotalCatalogAvailableTickets = scopeEvents.Where(e => e.IsOpen).Sum(e => Math.Max(0, e.AvailableTickets));
             FeaturedEvents = PickFeaturedEvents(allEvents);
+
+            if (hasCategory)
+            {
+                CategorySpotlight = Events.FirstOrDefault(e => e.IsOpen && e.AvailableTickets > 0)
+                    ?? scopeEvents.FirstOrDefault(e => e.IsOpen && e.AvailableTickets > 0)
+                    ?? Events.FirstOrDefault()
+                    ?? scopeEvents.FirstOrDefault();
+            }
         }
         else if (Events.Count > 0)
         {
@@ -215,6 +229,10 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
             TotalOpenEvents = Events.Count(e => e.IsOpen && e.AvailableTickets > 0);
             TotalCatalogAvailableTickets = Events.Where(e => e.IsOpen).Sum(e => Math.Max(0, e.AvailableTickets));
             FeaturedEvents = PickFeaturedEvents(Events);
+            if (!string.IsNullOrWhiteSpace(Category))
+            {
+                CategorySpotlight = Events.FirstOrDefault(e => e.IsOpen && e.AvailableTickets > 0) ?? Events[0];
+            }
         }
 
         if (quotasResult.IsSuccess && quotasResult.Data is not null)

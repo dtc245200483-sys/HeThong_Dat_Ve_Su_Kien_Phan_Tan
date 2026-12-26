@@ -125,9 +125,22 @@
     <div class="container">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
             <div>
-                <h1 class="et-page-title mb-1">Sự kiện đang mở bán</h1>
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                    <h1 class="et-page-title mb-0">Sự kiện đang mở bán</h1>
+                    @if (!string.IsNullOrWhiteSpace(Model.Category))
+                    {
+                        <span class="tn-cat-header-pill">@Model.Category</span>
+                    }
+                </div>
                 <p class="et-page-sub mb-0">
-                    Khám phá @Model.TotalCatalogEvents sự kiện tuyển chọn từ Ticketbox &amp; TicketGo trên toàn quốc, đặt vé bất đồng bộ thời gian thực.
+                    @if (!string.IsNullOrWhiteSpace(Model.Category))
+                    {
+                        <span>Hiển thị vé nổi bật và danh sách sự kiện thuộc danh mục <strong>@Model.Category</strong>, cập nhật số vé thời gian thực.</span>
+                    }
+                    else
+                    {
+                        <span>Khám phá @Model.TotalCatalogEvents sự kiện tuyển chọn từ Ticketbox &amp; TicketGo trên toàn quốc, đặt vé bất đồng bộ thời gian thực.</span>
+                    }
                 </p>
             </div>
 
@@ -142,6 +155,49 @@
                 </div>
             </div>
         </div>
+
+        @if (!string.IsNullOrWhiteSpace(Model.Category) && Model.CategorySpotlight is not null)
+        {
+            var spot = Model.CategorySpotlight;
+            var spotImg = UiFormatters.ResolveEventImageUrl(spot.ImageUrl, spot.Category);
+            var spotDate = UiFormatters.ToVietnamTime(spot.EventDate);
+            var spotStatus = UiFormatters.GetEventStatusPresentation(spot.IsOpen, spot.AvailableTickets, spot.TotalTickets);
+
+            <div class="et-featured-strip tn-cat-spotlight mt-3"
+                 data-featured-event="@spot.Id"
+                 data-available-tickets="@spot.AvailableTickets"
+                 data-total-tickets="@spot.TotalTickets"
+                 data-is-open="@(spot.IsOpen ? "true" : "false")"
+                 aria-label="Vé tiêu biểu danh mục @spot.Category">
+                <a asp-page="/Events/Details" asp-route-id="@spot.Id" class="et-featured-thumb">
+                    <img src="@spotImg" alt="@spot.Title" loading="eager"
+                         onerror="this.onerror=null;this.src='/images/events/tg-01-beethoven.jpg';" />
+                </a>
+                <div class="flex-grow-1 min-w-0">
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                        <span class="tn-hero-pill-hot">Vé tiêu biểu · @spot.Category</span>
+                        <span class="et-status-pill @spotStatus.BadgeClass" data-featured-stock>@spotStatus.BadgeText</span>
+                        <span class="small text-muted">@($"{spotDate:HH:mm · dd/MM/yyyy}")</span>
+                    </div>
+                    <h2 class="h5 fw-bold mb-1 text-truncate">
+                        <a class="text-decoration-none text-dark" asp-page="/Events/Details" asp-route-id="@spot.Id">@spot.Title</a>
+                    </h2>
+                    <div class="small text-secondary text-truncate" data-featured-sub>
+                        @spot.Venue · @(spot.IsOpen ? $"Còn {spot.AvailableTickets}/{spot.TotalTickets} vé" : "Tạm đóng bán")
+                    </div>
+                </div>
+                <div class="d-flex align-items-center gap-3 flex-shrink-0 et-featured-cta">
+                    <div class="text-end">
+                        <div class="small text-muted">Giá vé từ</div>
+                        <div class="et-price @(spot.Price <= 0 ? "is-free" : "")">@UiFormatters.FormatPrice(spot.Price)</div>
+                    </div>
+                    <a class="btn tn-hero-cta-btn btn-sm px-3 py-2"
+                       asp-page="/Events/Details" asp-route-id="@spot.Id">
+                        Xem &amp; đặt vé &rarr;
+                    </a>
+                </div>
+            </div>
+        }
     </div>
 </section>
 
