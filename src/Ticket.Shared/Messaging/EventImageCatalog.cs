@@ -21,6 +21,10 @@ public static class EventImageCatalog
         new("/images/events/tb-08-le-hoi-hoa.jpg", "[Ticketbox] Lễ Hội Hoa Tết Vạn Phúc 2027", "Triển lãm"),
         new("/images/events/tb-09-basketball.jpg", "[Ticketbox] Vietnam Pro-Am Basketball Championship", "Thể thao"),
         new("/images/events/tb-10-duluon-sapa.jpg", "[Ticketbox] Trải Nghiệm Bay Dù Lượn Sa Pa", "Thể thao"),
+        new("/images/events/tb-11-dan-truong.jpg", "[Ticketbox] Hẹn Mây Show: Đan Trường, Phương Thanh & Lam Trường", "Âm nhạc"),
+        new("/images/events/tb-12-dinh-manh-ninh.jpg", "[Ticketbox] Đêm Nhạc Đinh Mạnh Ninh & K.O: Xa Mùa Yêu Dấu", "Âm nhạc"),
+        new("/images/events/tb-13-idecaf-vua.jpg", "[Ticketbox] Nhà Hát Kịch IDECAF: Một Ngày Làm Vua", "Văn hóa nghệ thuật"),
+        new("/images/events/tb-14-art-matcha.jpg", "[Ticketbox] Art Workshop: Bánh Kem Matcha Dâu Tây", "Workshop"),
         new("/images/events/tg-01-beethoven.jpg", "[TicketGo] Hòa nhạc Your Beethoven - Piano Cổ điển", "Âm nhạc"),
         new("/images/events/tg-02-phu-quang.jpg", "[TicketGo] Đêm nhạc Phú Quang - Điều Giản Dị", "Âm nhạc"),
         new("/images/events/tg-03-solpa-live.jpg", "[TicketGo] Liveshow Ra Mắt Nhóm Nhạc SOLPA", "Concert"),
@@ -29,8 +33,11 @@ public static class EventImageCatalog
         new("/images/events/tg-07-lua-tuoi-20.jpg", "[TicketGo] Live Concert Lửa Tuổi 20 - Hà Nội", "Concert"),
         new("/images/events/tg-09-heritage-danang.jpg", "[TicketGo] The Heritage Show Đà Nẵng", "Văn hóa nghệ thuật"),
         new("/images/events/tg-10-ky-uc-hoi-an.jpg", "[TicketGo] Show Thực Cảnh Ký Ức Hội An", "Văn hóa nghệ thuật"),
+        new("/images/events/tg-12-tinh-hoa-bac-bo.jpg", "[TicketGo] Show Thực Cảnh Tinh Hoa Bắc Bộ", "Văn hóa nghệ thuật"),
         new("/images/events/tg-14-workshop-nenthom.jpg", "[TicketGo] Workshop Nến Thơm & Sáp Thơm", "Workshop"),
-        new("/images/events/tg-19-tang-phuc-tamdao.jpg", "[TicketGo] Chillpark Tam Đảo - Tăng Phúc", "Âm nhạc")
+        new("/images/events/tg-17-ban-cung-hanoi.jpg", "[TicketGo] Trải Nghiệm Bắn Cung Thể Thao AFC", "Thể thao"),
+        new("/images/events/tg-19-tang-phuc-tamdao.jpg", "[TicketGo] Chillpark Tam Đảo - Tăng Phúc", "Âm nhạc"),
+        new("/images/events/tg-20-van-mieu-night.jpg", "[TicketGo] Tour Đêm Văn Miếu - Tinh Hoa Đạo Học", "Triển lãm")
     ];
 
     public static string? NormalizeSafeUrl(string? imageUrl)

@@ -547,6 +547,104 @@ public static class DatabaseSeeder
                 Price = 49000,
                 ImageUrl = "/images/events/tb-09-basketball.jpg",
                 IsOpen = true
+            },
+            new()
+            {
+                Id = Guid.Parse("22222222-2222-2222-2222-222222222221"),
+                Title = "Hẹn Mây Show: Đan Trường, Phương Thanh & Lam Trường",
+                Venue = "Sky Garden Tam Đảo Complex - Tam Đảo, Phú Thọ",
+                EventDate = new DateTimeOffset(2027, 2, 3, 19, 30, 0, vnOffset),
+                Category = "Âm nhạc",
+                Description = "Đêm nhạc thanh xuân Làn Sóng Xanh quy tụ Đan Trường, Phương Thanh và Lam Trường tại Tam Đảo.",
+                TotalTickets = 120,
+                AvailableTickets = 120,
+                Price = 899000,
+                ImageUrl = "/images/events/tb-11-dan-truong.jpg",
+                IsOpen = true
+            },
+            new()
+            {
+                Id = Guid.Parse("22222222-2222-2222-2222-222222222222"),
+                Title = "Đêm Nhạc Đinh Mạnh Ninh & K.O: Xa Mùa Yêu Dấu",
+                Venue = "Phòng trà Bến Thành, Quận 1, TP.HCM",
+                EventDate = new DateTimeOffset(2027, 2, 19, 20, 0, 0, vnOffset),
+                Category = "Âm nhạc",
+                Description = "Không gian âm nhạc ấm cúng tại Phòng trà Bến Thành cùng giọng ca nội lực Đinh Mạnh Ninh và khách mời K.O.",
+                TotalTickets = 90,
+                AvailableTickets = 90,
+                Price = 300000,
+                ImageUrl = "/images/events/tb-12-dinh-manh-ninh.jpg",
+                IsOpen = true
+            },
+            new()
+            {
+                Id = Guid.Parse("22222222-2222-2222-2222-222222222223"),
+                Title = "Nhà Hát Kịch IDECAF: Một Ngày Làm Vua",
+                Venue = "Nhà hát Kịch IDECAF, Quận 1, TP.HCM",
+                EventDate = new DateTimeOffset(2027, 2, 7, 19, 30, 0, vnOffset),
+                Category = "Văn hóa nghệ thuật",
+                Description = "Vở kịch cổ trang hài hước ăn khách của sân khấu IDECAF với dàn nghệ sĩ Đại Nghĩa, Đình Toàn, Mỹ Duyên.",
+                TotalTickets = 160,
+                AvailableTickets = 160,
+                Price = 350000,
+                ImageUrl = "/images/events/tb-13-idecaf-vua.jpg",
+                IsOpen = true
+            },
+            new()
+            {
+                Id = Guid.Parse("22222222-2222-2222-2222-222222222224"),
+                Title = "Show Thực Cảnh Tinh Hoa Bắc Bộ (Quốc Oai)",
+                Venue = "Sân khấu Tuần Châu Quốc Oai, Hà Nội",
+                EventDate = new DateTimeOffset(2027, 3, 6, 19, 30, 0, vnOffset),
+                Category = "Văn hóa nghệ thuật",
+                Description = "Vở diễn thực cảnh trên mặt hồ dưới chân núi Thầy tôn vinh văn hóa dân gian vùng đồng bằng Bắc Bộ.",
+                TotalTickets = 220,
+                AvailableTickets = 220,
+                Price = 350000,
+                ImageUrl = "/images/events/tg-12-tinh-hoa-bac-bo.jpg",
+                IsOpen = true
+            },
+            new()
+            {
+                Id = Guid.Parse("22222222-2222-2222-2222-222222222225"),
+                Title = "Art Workshop: Làm Bánh Kem Matcha Dâu Tây",
+                Venue = "Ceremonial Kitchen Studio, Quận 3, TP.HCM",
+                EventDate = new DateTimeOffset(2027, 2, 22, 14, 0, 0, vnOffset),
+                Category = "Workshop",
+                Description = "Tự tay làm và trang trí bánh kem matcha dâu tây cùng nguyên liệu chuẩn Nhật và hướng dẫn 1-1.",
+                TotalTickets = 40,
+                AvailableTickets = 40,
+                Price = 420000,
+                ImageUrl = "/images/events/tb-14-art-matcha.jpg",
+                IsOpen = true
+            },
+            new()
+            {
+                Id = Guid.Parse("22222222-2222-2222-2222-222222222226"),
+                Title = "Tour Đêm Văn Miếu - Tinh Hoa Đạo Học",
+                Venue = "Di tích Văn Miếu - Quốc Tử Giám, Hà Nội",
+                EventDate = new DateTimeOffset(2027, 4, 15, 19, 45, 0, vnOffset),
+                Category = "Triển lãm",
+                Description = "Hành trình ánh sáng nghệ thuật và trình chiếu 3D Mapping tại khu Thái Học, Văn Miếu - Quốc Tử Giám.",
+                TotalTickets = 160,
+                AvailableTickets = 160,
+                Price = 199000,
+                ImageUrl = "/images/events/tg-20-van-mieu-night.jpg",
+                IsOpen = true
+            },
+            new()
+            {
+                Id = Guid.Parse("22222222-2222-2222-2222-222222222227"),
+                Title = "Trải Nghiệm Bắn Cung Thể Thao AFC Hà Nội",
+                Venue = "CLB Bắn cung AFC - Long Biên, Hà Nội",
+                EventDate = new DateTimeOffset(2027, 4, 12, 9, 0, 0, vnOffset),
+                Category = "Thể thao",
+                Description = "Gói trải nghiệm bắn cung thể thao ngoài trời kèm thiết bị chuẩn và huấn luyện viên hướng dẫn 1-1.",
+                TotalTickets = 120,
+                AvailableTickets = 120,
+                Price = 120000,
+                ImageUrl = "/images/events/tg-17-ban-cung-hanoi.jpg",
+                IsOpen = true
             }
         ];
     }
