@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Ticket.Shared.Contracts;
 using Ticket.Shared.Data;
@@ -135,6 +136,34 @@ public class BookingProcessor(
                     MessageId = message.MessageId,
                     ConsumerName = ConsumerName,
                     ProcessedAt = now
+                }, cancellationToken);
+
+                var eventSnapshot = await db.Events
+                    .AsNoTracking()
+                    .Where(e => e.Id == message.EventId)
+                    .Select(e => new { e.AvailableTickets, e.TotalTickets })
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                var outcomeEvent = new BookingOutcomeEvent(
+                    MessageId: Guid.NewGuid(),
+                    BookingId: booking.Id,
+                    EventId: booking.EventId,
+                    UserId: booking.UserId,
+                    Quantity: booking.Quantity,
+                    Status: booking.Status.ToString(),
+                    RejectionReason: booking.RejectionReason,
+                    AvailableTickets: eventSnapshot?.AvailableTickets ?? 0,
+                    TotalTickets: eventSnapshot?.TotalTickets ?? 0,
+                    CorrelationId: message.CorrelationId,
+                    OccurredAt: now);
+
+                await db.OutboxMessages.AddAsync(new OutboxMessage
+                {
+                    Id = outcomeEvent.MessageId,
+                    EventType = nameof(BookingOutcomeEvent),
+                    Payload = JsonSerializer.Serialize(outcomeEvent),
+                    CorrelationId = message.CorrelationId,
+                    CreatedAt = now
                 }, cancellationToken);
 
                 await db.SaveChangesAsync(cancellationToken);

@@ -246,6 +246,7 @@ public class OutboxPublisherWorkerTests
     private sealed class StubPublisher(bool shouldFail = false, Func<Guid, bool>? failPredicate = null) : IRabbitMqPublisher
     {
         public List<Guid> PublishedIds { get; } = [];
+        public List<(string Exchange, string RoutingKey, Guid MessageId)> PublishedDestinations { get; } = [];
 
         public Task PublishJsonAsync(
             string exchange,
@@ -261,6 +262,7 @@ public class OutboxPublisherWorkerTests
             }
 
             PublishedIds.Add(messageId);
+            PublishedDestinations.Add((exchange, routingKey, messageId));
             return Task.CompletedTask;
         }
     }
@@ -418,5 +420,55 @@ public class OutboxPublisherWorkerTests
             var poison = await db.OutboxMessages.FirstAsync(m => m.Id == poisonId);
             Assert.Equal(10, poison.RetryCount);
         }
+    }
+
+    [Fact]
+    public async Task PublishPendingBatchAsync_RoutesBookingOutcomeEvent_ToFanoutExchange()
+    {
+        var dbName = $"OutboxFanout_{Guid.NewGuid():N}";
+        var services = new ServiceCollection()
+            .AddDbContext<TicketingDbContext>(opt => opt.UseInMemoryDatabase(dbName))
+            .BuildServiceProvider();
+
+        var requestMsgId = Guid.NewGuid();
+        var outcomeMsgId = Guid.NewGuid();
+        using (var scope = services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            db.OutboxMessages.AddRange(
+                new OutboxMessage
+                {
+                    Id = requestMsgId,
+                    EventType = nameof(Ticket.Shared.Contracts.BookingRequestedEvent),
+                    Payload = "{}",
+                    CorrelationId = "corr-req"
+                },
+                new OutboxMessage
+                {
+                    Id = outcomeMsgId,
+                    EventType = nameof(Ticket.Shared.Contracts.BookingOutcomeEvent),
+                    Payload = "{}",
+                    CorrelationId = "corr-out"
+                });
+            await db.SaveChangesAsync();
+        }
+
+        var publisher = new StubPublisher();
+        var worker = new OutboxPublisherWorker(
+            services.GetRequiredService<IServiceScopeFactory>(),
+            publisher,
+            NullLogger<OutboxPublisherWorker>.Instance);
+
+        var published = await worker.PublishPendingBatchAsync(CancellationToken.None);
+
+        Assert.Equal(2, published);
+        Assert.Contains(publisher.PublishedDestinations, d =>
+            d.MessageId == requestMsgId
+            && d.Exchange == Ticket.Shared.Messaging.RabbitMqConstants.ExchangeName
+            && d.RoutingKey == Ticket.Shared.Messaging.RabbitMqConstants.BookingRoutingKey);
+        Assert.Contains(publisher.PublishedDestinations, d =>
+            d.MessageId == outcomeMsgId
+            && d.Exchange == Ticket.Shared.Messaging.RabbitMqConstants.EventsExchange
+            && d.RoutingKey == string.Empty);
     }
 }

@@ -1,11 +1,13 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Audit.Worker/Audit.Worker.csproj" />
     <Project Path="src/Booking.Worker/Booking.Worker.csproj" />
     <Project Path="src/Ticket.Api/Ticket.Api.csproj" />
     <Project Path="src/Ticket.Client/Ticket.Client.csproj" />
     <Project Path="src/Ticket.Shared/Ticket.Shared.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Audit.Worker.Tests/Audit.Worker.Tests.csproj" />
     <Project Path="tests/Booking.Worker.Tests/Booking.Worker.Tests.csproj" />
     <Project Path="tests/Ticket.Api.Tests/Ticket.Api.Tests.csproj" />
   </Folder>

@@ -79,5 +79,64 @@ public static class RabbitMqTopology
             exchange: RabbitMqConstants.BookingRetryExchange,
             routingKey: RabbitMqConstants.BookingRetryRoutingKey,
             cancellationToken: cancellationToken);
+
+        await channel.ExchangeDeclareAsync(
+            exchange: RabbitMqConstants.EventsExchange,
+            type: ExchangeType.Fanout,
+            durable: true,
+            autoDelete: false,
+            cancellationToken: cancellationToken);
+
+        await channel.QueueDeclareAsync(
+            queue: RabbitMqConstants.AuditDeadLetterQueue,
+            durable: true,
+            exclusive: false,
+            autoDelete: false,
+            cancellationToken: cancellationToken);
+
+        await channel.QueueBindAsync(
+            queue: RabbitMqConstants.AuditDeadLetterQueue,
+            exchange: RabbitMqConstants.DeadLetterExchange,
+            routingKey: RabbitMqConstants.AuditDeadLetterRoutingKey,
+            cancellationToken: cancellationToken);
+
+        var auditQueueArgs = new Dictionary<string, object?>
+        {
+            ["x-dead-letter-exchange"] = RabbitMqConstants.DeadLetterExchange,
+            ["x-dead-letter-routing-key"] = RabbitMqConstants.AuditDeadLetterRoutingKey
+        };
+
+        await channel.QueueDeclareAsync(
+            queue: RabbitMqConstants.AuditQueue,
+            durable: true,
+            exclusive: false,
+            autoDelete: false,
+            arguments: auditQueueArgs,
+            cancellationToken: cancellationToken);
+
+        await channel.QueueBindAsync(
+            queue: RabbitMqConstants.AuditQueue,
+            exchange: RabbitMqConstants.EventsExchange,
+            routingKey: string.Empty,
+            cancellationToken: cancellationToken);
+
+        var realtimeQueueArgs = new Dictionary<string, object?>
+        {
+            ["x-message-ttl"] = 60000
+        };
+
+        await channel.QueueDeclareAsync(
+            queue: RabbitMqConstants.RealtimeQueue,
+            durable: true,
+            exclusive: false,
+            autoDelete: false,
+            arguments: realtimeQueueArgs,
+            cancellationToken: cancellationToken);
+
+        await channel.QueueBindAsync(
+            queue: RabbitMqConstants.RealtimeQueue,
+            exchange: RabbitMqConstants.EventsExchange,
+            routingKey: string.Empty,
+            cancellationToken: cancellationToken);
     }
 }

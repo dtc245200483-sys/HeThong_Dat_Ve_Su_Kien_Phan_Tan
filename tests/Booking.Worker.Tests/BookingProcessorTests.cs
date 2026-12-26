@@ -300,4 +300,109 @@ public class BookingProcessorTests
             }
         }
     }
+
+    [Fact]
+    public async Task ProcessAsync_EnqueuesBookingOutcomeOutboxMessage_OnConfirmedAndRejected()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"OutcomeOutbox_{Guid.NewGuid():N}.db");
+        try
+        {
+            await using var services = new ServiceCollection()
+                .AddDbContext<TicketingDbContext>(opt => opt.UseSqlite($"Data Source={dbPath}"))
+                .BuildServiceProvider();
+
+            var eventId = Guid.NewGuid();
+            var userId = Guid.NewGuid();
+            var user2Id = Guid.NewGuid();
+            var bookingOkId = Guid.NewGuid();
+            var bookingFailId = Guid.NewGuid();
+
+            using (var scope = services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+                await db.Database.EnsureCreatedAsync();
+
+                db.Users.AddRange(
+                    new User
+                    {
+                        Id = userId,
+                        FullName = "Outcome Tester 1",
+                        Email = "outcome1@ictu.edu.vn"
+                    },
+                    new User
+                    {
+                        Id = user2Id,
+                        FullName = "Outcome Tester 2",
+                        Email = "outcome2@ictu.edu.vn"
+                    });
+
+                db.Events.Add(new Event
+                {
+                    Id = eventId,
+                    Title = "Outcome Event",
+                    Venue = "Hall B",
+                    EventDate = DateTimeOffset.UtcNow.AddDays(5),
+                    Category = "Workshop",
+                    TotalTickets = 5,
+                    AvailableTickets = 2,
+                    Price = 100000
+                });
+
+                db.Bookings.AddRange(
+                    new BookingEntity
+                    {
+                        Id = bookingOkId,
+                        EventId = eventId,
+                        UserId = userId,
+                        Quantity = 2,
+                        Status = BookingStatus.Pending,
+                        CorrelationId = "outbox-ok"
+                    },
+                    new BookingEntity
+                    {
+                        Id = bookingFailId,
+                        EventId = eventId,
+                        UserId = user2Id,
+                        Quantity = 1,
+                        Status = BookingStatus.Pending,
+                        CorrelationId = "outbox-fail"
+                    });
+
+                await db.SaveChangesAsync();
+            }
+
+            var processor = new BookingProcessor(
+                services.GetRequiredService<IServiceScopeFactory>(),
+                NullLogger<BookingProcessor>.Instance);
+
+            await processor.ProcessAsync(new BookingRequestedEvent(
+                Guid.NewGuid(), bookingOkId, eventId, userId, 2, "outbox-ok", DateTimeOffset.UtcNow));
+
+            await processor.ProcessAsync(new BookingRequestedEvent(
+                Guid.NewGuid(), bookingFailId, eventId, user2Id, 1, "outbox-fail", DateTimeOffset.UtcNow));
+
+            using (var scope = services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+                var outcomes = await db.OutboxMessages
+                    .Where(m => m.EventType == nameof(BookingOutcomeEvent))
+                    .ToListAsync();
+
+                Assert.Equal(2, outcomes.Count);
+                var confirmedMsg = Assert.Single(outcomes, m => m.CorrelationId == "outbox-ok");
+                var rejectedMsg = Assert.Single(outcomes, m => m.CorrelationId == "outbox-fail");
+                Assert.Contains("\"Status\":\"Confirmed\"", confirmedMsg.Payload);
+                Assert.Contains("\"AvailableTickets\":0", confirmedMsg.Payload);
+                Assert.Contains("\"Status\":\"Rejected\"", rejectedMsg.Payload);
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(dbPath))
+            {
+                File.Delete(dbPath);
+            }
+        }
+    }
 }

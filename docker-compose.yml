@@ -90,6 +90,35 @@ services:
     networks:
       - ticketing-net
 
+  audit-worker:
+    build:
+      context: .
+      dockerfile: src/Audit.Worker/Dockerfile
+    container_name: audit-worker
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      DOTNET_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: Server=sqlserver,1433;Database=TicketingDb;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;Encrypt=False
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UserName: ${RABBITMQ_USER}
+      RabbitMq__Password: ${RABBITMQ_PASS}
+      AuditWorker__MaxRetries: 3
+      AuditWorker__HealthFilePath: /tmp/audit-worker-health
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/audit-worker-health && find /tmp/audit-worker-health -mmin -1 | grep -q . || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+    restart: unless-stopped
+    networks:
+      - ticketing-net
+
   ticket-client:
     build:
       context: .

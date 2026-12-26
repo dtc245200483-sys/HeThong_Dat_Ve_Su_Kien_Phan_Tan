@@ -1,0 +1,43 @@
+using Audit.Worker.Services;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Ticket.Shared.Data;
+using Ticket.Shared.Messaging;
+
+var builder = Host.CreateApplicationBuilder(args);
+
+var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+if (string.IsNullOrWhiteSpace(connectionString))
+{
+    throw new InvalidOperationException(
+        "Missing ConnectionStrings:DefaultConnection configuration. Set it via environment variables or appsettings.");
+}
+
+builder.Services.AddDbContext<TicketingDbContext>(options =>
+    options.UseSqlServer(connectionString, sqlOptions =>
+        sqlOptions.EnableRetryOnFailure(
+            maxRetryCount: 5,
+            maxRetryDelay: TimeSpan.FromSeconds(10),
+            errorNumbersToAdd: null)));
+
+builder.Services.Configure<RabbitMqOptions>(
+    builder.Configuration.GetSection(RabbitMqOptions.SectionName));
+builder.Services.Configure<AuditWorkerOptions>(
+    builder.Configuration.GetSection(AuditWorkerOptions.SectionName));
+
+builder.Services.AddSingleton<AuditHealthState>();
+builder.Services.AddSingleton<AuditProcessor>();
+builder.Services.AddHostedService<AuditConsumerWorker>();
+
+builder.Services.AddHealthChecks()
+    .AddCheck<AuditWorkerHealthCheck>("audit_worker");
+
+builder.Services.Configure<HealthCheckPublisherOptions>(options =>
+{
+    options.Delay = TimeSpan.FromSeconds(2);
+    options.Period = TimeSpan.FromSeconds(10);
+});
+builder.Services.AddSingleton<IHealthCheckPublisher, AuditHeartbeatHealthCheckPublisher>();
+
+var host = builder.Build();
+await host.RunAsync();

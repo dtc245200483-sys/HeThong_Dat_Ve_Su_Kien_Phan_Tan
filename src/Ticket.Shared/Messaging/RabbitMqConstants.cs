@@ -13,4 +13,10 @@ public static class RabbitMqConstants
     public const string BookingRetryExchange = "ticketing.retry";
     public const string BookingRetryQueue = "booking.requests.retry";
     public const string BookingRetryRoutingKey = "booking.requested.retry";
+
+    public const string EventsExchange = "ticketing.events";
+    public const string AuditQueue = "audit.booking.events";
+    public const string AuditDeadLetterQueue = "audit.booking.events.dlq";
+    public const string AuditDeadLetterRoutingKey = "audit.booking.dlq";
+    public const string RealtimeQueue = "realtime.booking.events";
 }

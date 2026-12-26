@@ -10,6 +10,7 @@ public class TicketingDbContext(DbContextOptions<TicketingDbContext> options) : 
     public DbSet<Booking> Bookings => Set<Booking>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
     public DbSet<ProcessedMessage> ProcessedMessages => Set<ProcessedMessage>();
+    public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -71,12 +72,22 @@ public class TicketingDbContext(DbContextOptions<TicketingDbContext> options) : 
             entity.ToTable("OutboxMessages");
             entity.HasKey(o => o.Id);
             entity.HasIndex(o => o.PublishedAt);
+            entity.HasIndex(o => new { o.PublishedAt, o.IsFailed, o.CreatedAt });
         });
 
         modelBuilder.Entity<ProcessedMessage>(entity =>
         {
             entity.ToTable("ProcessedMessages");
             entity.HasKey(p => p.MessageId);
+        });
+
+        modelBuilder.Entity<AuditLog>(entity =>
+        {
+            entity.ToTable("AuditLogs");
+            entity.HasKey(a => a.Id);
+            entity.HasIndex(a => a.OccurredAt);
+            entity.HasIndex(a => a.BookingId);
+            entity.HasIndex(a => a.Action);
         });
     }
 }

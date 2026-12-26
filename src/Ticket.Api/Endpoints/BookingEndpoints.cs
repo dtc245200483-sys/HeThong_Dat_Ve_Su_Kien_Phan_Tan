@@ -210,7 +210,7 @@ public static class BookingEndpoints
                     var cancelledInfo = await db.Bookings
                         .AsNoTracking()
                         .Where(b => b.Id == id)
-                        .Select(b => new { b.EventId, b.Quantity })
+                        .Select(b => new { b.EventId, b.UserId, b.Quantity, b.CorrelationId })
                         .FirstAsync(ct);
 
                     await db.Events
@@ -220,6 +220,36 @@ public static class BookingEndpoints
                             e => e.AvailableTickets + cancelledInfo.Quantity > e.TotalTickets
                                 ? e.TotalTickets
                                 : e.AvailableTickets + cancelledInfo.Quantity), ct);
+
+                    var evSnapshot = await db.Events
+                        .AsNoTracking()
+                        .Where(e => e.Id == cancelledInfo.EventId)
+                        .Select(e => new { e.AvailableTickets, e.TotalTickets })
+                        .FirstOrDefaultAsync(ct);
+
+                    var outcomeEvent = new BookingOutcomeEvent(
+                        MessageId: Guid.NewGuid(),
+                        BookingId: id,
+                        EventId: cancelledInfo.EventId,
+                        UserId: cancelledInfo.UserId,
+                        Quantity: cancelledInfo.Quantity,
+                        Status: nameof(BookingStatus.Cancelled),
+                        RejectionReason: null,
+                        AvailableTickets: evSnapshot?.AvailableTickets ?? 0,
+                        TotalTickets: evSnapshot?.TotalTickets ?? 0,
+                        CorrelationId: cancelledInfo.CorrelationId,
+                        OccurredAt: now);
+
+                    await db.OutboxMessages.AddAsync(new OutboxMessage
+                    {
+                        Id = outcomeEvent.MessageId,
+                        EventType = nameof(BookingOutcomeEvent),
+                        Payload = JsonSerializer.Serialize(outcomeEvent),
+                        CorrelationId = cancelledInfo.CorrelationId,
+                        CreatedAt = now
+                    }, ct);
+
+                    await db.SaveChangesAsync(ct);
 
                     if (transaction is not null)
                     {
@@ -250,8 +280,9 @@ public static class BookingEndpoints
                     return CancelResult.Conflict(booking.Status);
                 }
 
+                var inMemoryNow = DateTimeOffset.UtcNow;
                 booking.Status = BookingStatus.Cancelled;
-                booking.CancelledAt = DateTimeOffset.UtcNow;
+                booking.CancelledAt = inMemoryNow;
 
                 if (booking.Event is not null)
                 {
@@ -259,6 +290,28 @@ public static class BookingEndpoints
                         booking.Event.TotalTickets,
                         booking.Event.AvailableTickets + booking.Quantity);
                 }
+
+                var inMemoryOutcome = new BookingOutcomeEvent(
+                    MessageId: Guid.NewGuid(),
+                    BookingId: booking.Id,
+                    EventId: booking.EventId,
+                    UserId: booking.UserId,
+                    Quantity: booking.Quantity,
+                    Status: nameof(BookingStatus.Cancelled),
+                    RejectionReason: null,
+                    AvailableTickets: booking.Event?.AvailableTickets ?? 0,
+                    TotalTickets: booking.Event?.TotalTickets ?? 0,
+                    CorrelationId: booking.CorrelationId,
+                    OccurredAt: inMemoryNow);
+
+                await db.OutboxMessages.AddAsync(new OutboxMessage
+                {
+                    Id = inMemoryOutcome.MessageId,
+                    EventType = nameof(BookingOutcomeEvent),
+                    Payload = JsonSerializer.Serialize(inMemoryOutcome),
+                    CorrelationId = booking.CorrelationId,
+                    CreatedAt = inMemoryNow
+                }, ct);
 
                 await db.SaveChangesAsync(ct);
                 return CancelResult.Success(booking);

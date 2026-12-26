@@ -1,4 +1,5 @@
 using System.Runtime.ExceptionServices;
+using Ticket.Shared.Contracts;
 using Ticket.Shared.Data;
 using Ticket.Shared.Entities;
 using Ticket.Shared.Messaging;
@@ -148,6 +149,8 @@ public class OutboxPublisherWorker(
         return (publishedCount, firstError);
     }
 
-    private static (string Exchange, string RoutingKey) ResolveDestination(OutboxMessage message)
-        => (RabbitMqConstants.ExchangeName, RabbitMqConstants.BookingRoutingKey);
+    private static (string Exchange, string RoutingKey) ResolveDestination(OutboxMessage message) =>
+        message.EventType == nameof(BookingOutcomeEvent)
+            ? (RabbitMqConstants.EventsExchange, string.Empty)
+            : (RabbitMqConstants.ExchangeName, RabbitMqConstants.BookingRoutingKey);
 }
