@@ -31,6 +31,8 @@ public class Event
 
     public bool IsOpen { get; set; } = true;
 
+    public int MaxTicketsPerUser { get; set; } = 4;
+
     public byte[] RowVersion { get; set; } = [];
 
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;

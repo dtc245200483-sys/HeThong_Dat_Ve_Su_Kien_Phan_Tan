@@ -2,7 +2,7 @@ namespace Ticket.Shared.DTOs;
 
 public record CreateBookingRequest(
     Guid EventId,
-    Guid UserId,
+    Guid? UserId = null,
     int Quantity = 1
 );
 

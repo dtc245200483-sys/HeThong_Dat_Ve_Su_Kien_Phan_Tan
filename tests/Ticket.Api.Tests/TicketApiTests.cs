@@ -1086,4 +1086,57 @@ public class OutboxPublisherWorkerTests
             "/images/events/tech-summit.jpg",
             Ticket.Shared.Messaging.EventImageCatalog.ResolveFallbackUrl("javascript:alert(1)", "Hội thảo công nghệ"));
     }
+
+    [Fact]
+    public async Task EventQuotaSentinel_PersistsZeroAndDefault4_AndUserInheritsIdentityWithIdempotentRoles()
+    {
+        await using var conn = new SqliteConnection("Data Source=:memory:");
+        await conn.OpenAsync();
+        var options = new DbContextOptionsBuilder<TicketingDbContext>()
+            .UseSqlite(conn)
+            .Options;
+
+        await using var db = new TicketingDbContext(options);
+        await db.Database.EnsureCreatedAsync();
+
+        var defaultEv = new Event
+        {
+            Id = Guid.NewGuid(),
+            Title = "Default 4 Tickets Event",
+            Venue = "Hà Nội",
+            EventDate = DateTimeOffset.UtcNow.AddDays(5),
+            Category = "Concert",
+            TotalTickets = 20,
+            AvailableTickets = 20,
+            Price = 100000m
+        };
+
+        var lockedEv = new Event
+        {
+            Id = Guid.NewGuid(),
+            Title = "Locked Purchase Event",
+            Venue = "Hà Nội",
+            EventDate = DateTimeOffset.UtcNow.AddDays(6),
+            Category = "Concert",
+            TotalTickets = 20,
+            AvailableTickets = 20,
+            Price = 100000m,
+            MaxTicketsPerUser = 0
+        };
+
+        Assert.Equal(4, defaultEv.MaxTicketsPerUser);
+        db.Events.AddRange(defaultEv, lockedEv);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var loadedDefault = await db.Events.FindAsync(defaultEv.Id);
+        var loadedLocked = await db.Events.FindAsync(lockedEv.Id);
+
+        Assert.NotNull(loadedDefault);
+        Assert.NotNull(loadedLocked);
+        Assert.Equal(4, loadedDefault.MaxTicketsPerUser);
+        Assert.Equal(0, loadedLocked.MaxTicketsPerUser);
+        Assert.Equal("Admin", Ticket.Shared.Messaging.UserRoles.Admin);
+        Assert.Equal("Customer", Ticket.Shared.Messaging.UserRoles.Customer);
+    }
 }

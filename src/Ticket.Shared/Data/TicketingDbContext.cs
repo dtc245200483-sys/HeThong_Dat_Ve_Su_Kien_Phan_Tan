@@ -1,12 +1,15 @@
-using Ticket.Shared.Entities;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Ticket.Shared.Entities;
 
 namespace Ticket.Shared.Data;
 
-public class TicketingDbContext(DbContextOptions<TicketingDbContext> options) : DbContext(options)
+public class TicketingDbContext(DbContextOptions<TicketingDbContext> options)
+    : IdentityDbContext<User, IdentityRole<Guid>, Guid>(options)
 {
     public DbSet<Event> Events => Set<Event>();
-    public DbSet<User> Users => Set<User>();
+    public new DbSet<User> Users => Set<User>();
     public DbSet<Booking> Bookings => Set<Booking>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
     public DbSet<ProcessedMessage> ProcessedMessages => Set<ProcessedMessage>();
@@ -25,6 +28,7 @@ public class TicketingDbContext(DbContextOptions<TicketingDbContext> options) : 
             entity.Property(e => e.Price).HasPrecision(18, 2);
             entity.Property(e => e.ImageUrl).HasMaxLength(500);
             entity.Property(e => e.IsOpen).HasDefaultValue(true);
+            entity.Property(e => e.MaxTicketsPerUser).HasDefaultValue(4).HasSentinel(-1);
             entity.HasIndex(e => e.EventDate);
             entity.HasIndex(e => e.Category);
             entity.HasIndex(e => e.IsOpen);
@@ -42,9 +46,10 @@ public class TicketingDbContext(DbContextOptions<TicketingDbContext> options) : 
         modelBuilder.Entity<User>(entity =>
         {
             entity.ToTable("Users");
-            entity.HasKey(u => u.Id);
+            entity.Property(u => u.FullName).IsRequired().HasMaxLength(150);
+            entity.Property(u => u.Email).IsRequired().HasMaxLength(256);
+            entity.Property(u => u.PhoneNumber).HasMaxLength(20);
             entity.HasIndex(u => u.Email).IsUnique();
-            entity.Property(u => u.FullName).IsRequired();
         });
 
         modelBuilder.Entity<Booking>(entity =>

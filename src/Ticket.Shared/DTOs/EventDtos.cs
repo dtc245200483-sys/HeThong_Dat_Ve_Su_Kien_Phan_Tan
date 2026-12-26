@@ -10,7 +10,8 @@ public record EventSummaryDto(
     int AvailableTickets,
     decimal Price,
     string? ImageUrl = null,
-    bool IsOpen = true
+    bool IsOpen = true,
+    int MaxTicketsPerUser = 4
 );
 
 public record EventDetailDto(
@@ -25,7 +26,8 @@ public record EventDetailDto(
     decimal Price,
     DateTimeOffset CreatedAt,
     string? ImageUrl = null,
-    bool IsOpen = true
+    bool IsOpen = true,
+    int MaxTicketsPerUser = 4
 );
 
 public record PagedEventsDto(
@@ -47,8 +49,11 @@ public record UpsertEventRequest(
     int TotalTickets,
     decimal Price,
     string? ImageUrl,
-    bool IsOpen = true
+    bool IsOpen = true,
+    int MaxTicketsPerUser = 4
 );
+
+public record UpdatePurchaseLimitRequest(int MaxTicketsPerUser);
 
 public record EventSalesStatDto(
     Guid EventId,
@@ -60,7 +65,8 @@ public record EventSalesStatDto(
     double FillRatePercent,
     int ConfirmedBookingsTickets,
     decimal EstimatedRevenue,
-    bool IsOpen
+    bool IsOpen,
+    int MaxTicketsPerUser = 4
 );
 
 public record AdminDashboardDto(

@@ -1,15 +1,27 @@
 using System.Data;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Ticket.Shared.Entities;
+using Ticket.Shared.Messaging;
 
 namespace Ticket.Shared.Data;
 
 public static class DatabaseSeeder
 {
+    public static readonly Guid DemoUser1Id = Guid.Parse("11111111-1111-1111-1111-111111111101");
+    public static readonly Guid DemoUser2Id = Guid.Parse("11111111-1111-1111-1111-111111111102");
+    public static readonly Guid DemoUser3Id = Guid.Parse("11111111-1111-1111-1111-111111111103");
+    public static readonly Guid DefaultAdminId = Guid.Parse("11111111-1111-1111-1111-111111111199");
+
     private const string InitialMigrationId = "20261226021621_InitialCreate";
     private const string EfProductVersion = "10.0.0";
 
-    public static async Task SeedAsync(TicketingDbContext db, CancellationToken cancellationToken = default)
+    public static async Task SeedAsync(
+        TicketingDbContext db,
+        UserManager<User>? userManager = null,
+        RoleManager<IdentityRole<Guid>>? roleManager = null,
+        SeedOptions? seedOptions = null,
+        CancellationToken cancellationToken = default)
     {
         if (db.Database.IsSqlServer())
         {
@@ -21,30 +33,53 @@ public static class DatabaseSeeder
             await db.Database.EnsureCreatedAsync(cancellationToken);
         }
 
-        if (!await db.Users.AnyAsync(cancellationToken))
+        if (userManager is not null && roleManager is not null && seedOptions is not null)
         {
+            await SeedIdentityAccountsAsync(db, userManager, roleManager, seedOptions, cancellationToken);
+        }
+        else if (!await db.Users.AnyAsync(cancellationToken))
+        {
+            // Standalone context-only seed fallback (unit tests without Identity DI)
             var users = new List<User>
             {
                 new()
                 {
-                    Id = Guid.Parse("11111111-1111-1111-1111-111111111101"),
+                    Id = DemoUser1Id,
                     FullName = "Nguyễn Văn An",
                     Email = "an.nv@ictu.edu.vn",
-                    PhoneNumber = "0912345101"
+                    UserName = "an.nv@ictu.edu.vn",
+                    NormalizedEmail = "AN.NV@ICTU.EDU.VN",
+                    NormalizedUserName = "AN.NV@ICTU.EDU.VN",
+                    PhoneNumber = "0912345101",
+                    EmailConfirmed = true,
+                    LockoutEnabled = true,
+                    SecurityStamp = Guid.NewGuid().ToString()
                 },
                 new()
                 {
-                    Id = Guid.Parse("11111111-1111-1111-1111-111111111102"),
+                    Id = DemoUser2Id,
                     FullName = "Trần Thị Bình",
                     Email = "binh.tt@ictu.edu.vn",
-                    PhoneNumber = "0912345102"
+                    UserName = "binh.tt@ictu.edu.vn",
+                    NormalizedEmail = "BINH.TT@ICTU.EDU.VN",
+                    NormalizedUserName = "BINH.TT@ICTU.EDU.VN",
+                    PhoneNumber = "0912345102",
+                    EmailConfirmed = true,
+                    LockoutEnabled = true,
+                    SecurityStamp = Guid.NewGuid().ToString()
                 },
                 new()
                 {
-                    Id = Guid.Parse("11111111-1111-1111-1111-111111111103"),
+                    Id = DemoUser3Id,
                     FullName = "Lê Hoàng Cường",
                     Email = "cuong.lh@ictu.edu.vn",
-                    PhoneNumber = "0912345103"
+                    UserName = "cuong.lh@ictu.edu.vn",
+                    NormalizedEmail = "CUONG.LH@ICTU.EDU.VN",
+                    NormalizedUserName = "CUONG.LH@ICTU.EDU.VN",
+                    PhoneNumber = "0912345103",
+                    EmailConfirmed = true,
+                    LockoutEnabled = true,
+                    SecurityStamp = Guid.NewGuid().ToString()
                 }
             };
 
@@ -76,6 +111,124 @@ public static class DatabaseSeeder
         }
 
         await db.SaveChangesAsync(cancellationToken);
+    }
+
+    private static async Task SeedIdentityAccountsAsync(
+        TicketingDbContext db,
+        UserManager<User> userManager,
+        RoleManager<IdentityRole<Guid>> roleManager,
+        SeedOptions seedOptions,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(seedOptions.DemoPassword) ||
+            string.IsNullOrWhiteSpace(seedOptions.AdminPassword))
+        {
+            throw new InvalidOperationException(
+                "Missing Seed:DemoPassword or Seed:AdminPassword configuration.");
+        }
+
+        foreach (var roleName in new[] { UserRoles.Admin, UserRoles.Customer })
+        {
+            if (!await roleManager.RoleExistsAsync(roleName))
+            {
+                var roleResult = await roleManager.CreateAsync(new IdentityRole<Guid>(roleName));
+                if (!roleResult.Succeeded)
+                {
+                    throw new InvalidOperationException(
+                        $"Could not create role '{roleName}': {string.Join(", ", roleResult.Errors.Select(e => e.Description))}");
+                }
+            }
+        }
+
+        var seeds = new (Guid Id, string FullName, string Email, string Phone, string Role, string Password)[]
+        {
+            (DefaultAdminId, "Quản trị viên Hệ thống", "admin@eventticket.local", "0900000099", UserRoles.Admin, seedOptions.AdminPassword),
+            (DemoUser1Id, "Nguyễn Văn An", "an.nv@ictu.edu.vn", "0912345101", UserRoles.Customer, seedOptions.DemoPassword),
+            (DemoUser2Id, "Trần Thị Bình", "binh.tt@ictu.edu.vn", "0912345102", UserRoles.Customer, seedOptions.DemoPassword),
+            (DemoUser3Id, "Lê Hoàng Cường", "cuong.lh@ictu.edu.vn", "0912345103", UserRoles.Customer, seedOptions.DemoPassword)
+        };
+
+        foreach (var item in seeds)
+        {
+            var normalizedEmail = userManager.NormalizeEmail(item.Email);
+            var existing = await db.Users.FirstOrDefaultAsync(
+                u => u.Id == item.Id || u.NormalizedEmail == normalizedEmail,
+                cancellationToken);
+
+            if (existing is null)
+            {
+                var newUser = new User
+                {
+                    Id = item.Id,
+                    FullName = item.FullName,
+                    Email = item.Email,
+                    UserName = item.Email,
+                    PhoneNumber = item.Phone,
+                    EmailConfirmed = true,
+                    LockoutEnabled = true,
+                    CreatedAt = DateTimeOffset.UtcNow
+                };
+
+                var createRes = await userManager.CreateAsync(newUser, item.Password);
+                if (!createRes.Succeeded)
+                {
+                    throw new InvalidOperationException(
+                        $"Could not seed user '{item.Email}': {string.Join(", ", createRes.Errors.Select(e => e.Description))}");
+                }
+
+                await userManager.AddToRoleAsync(newUser, item.Role);
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(existing.UserName))
+            {
+                await userManager.SetUserNameAsync(existing, item.Email);
+            }
+
+            if (string.IsNullOrWhiteSpace(existing.NormalizedEmail))
+            {
+                await userManager.UpdateNormalizedEmailAsync(existing);
+            }
+
+            var needsSave = false;
+            if (!existing.EmailConfirmed)
+            {
+                existing.EmailConfirmed = true;
+                needsSave = true;
+            }
+
+            if (!existing.LockoutEnabled)
+            {
+                existing.LockoutEnabled = true;
+                needsSave = true;
+            }
+
+            if (needsSave)
+            {
+                await userManager.UpdateAsync(existing);
+            }
+
+            if (string.IsNullOrWhiteSpace(existing.SecurityStamp))
+            {
+                await userManager.UpdateSecurityStampAsync(existing);
+            }
+
+            if (string.IsNullOrWhiteSpace(existing.PasswordHash))
+            {
+                var pwdRes = await userManager.AddPasswordAsync(existing, item.Password);
+                if (!pwdRes.Succeeded)
+                {
+                    throw new InvalidOperationException(
+                        $"Could not backfill password for '{item.Email}': {string.Join(", ", pwdRes.Errors.Select(e => e.Description))}");
+                }
+            }
+
+            var roles = await userManager.GetRolesAsync(existing);
+            if (roles.Count == 0)
+            {
+                await userManager.AddToRoleAsync(existing, item.Role);
+            }
+        }
     }
 
     private static List<Event> BuildSampleEvents()

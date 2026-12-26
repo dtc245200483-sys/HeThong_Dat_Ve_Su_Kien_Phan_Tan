@@ -17,7 +17,8 @@ public static class DtoMappings
             ev.AvailableTickets,
             ev.Price,
             EventImageCatalog.ResolveFallbackUrl(ev.ImageUrl, ev.Category),
-            ev.IsOpen
+            ev.IsOpen,
+            ev.MaxTicketsPerUser
         );
 
     public static EventDetailDto ToDetailDto(this Event ev) =>
@@ -33,15 +34,29 @@ public static class DtoMappings
             ev.Price,
             ev.CreatedAt,
             EventImageCatalog.ResolveFallbackUrl(ev.ImageUrl, ev.Category),
-            ev.IsOpen
+            ev.IsOpen,
+            ev.MaxTicketsPerUser
         );
 
     public static UserSummaryDto ToSummaryDto(this User user) =>
         new(
             user.Id,
             user.FullName,
-            user.Email,
-            user.PhoneNumber
+            user.Email ?? string.Empty,
+            user.PhoneNumber ?? string.Empty
+        );
+
+    public static AdminUserDto ToAdminUserDto(this User user, string role, int bookingsCount) =>
+        new(
+            user.Id,
+            user.FullName,
+            user.Email ?? string.Empty,
+            user.PhoneNumber ?? string.Empty,
+            role,
+            user.LockoutEnd.HasValue && user.LockoutEnd.Value > DateTimeOffset.UtcNow,
+            user.LockoutEnd,
+            bookingsCount,
+            user.CreatedAt
         );
 
     public static BookingDetailDto ToDetailDto(this Booking booking) =>

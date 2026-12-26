@@ -417,7 +417,7 @@ public static class AdminEndpoints
             query = query.Where(b =>
                 b.CorrelationId.ToLower().Contains(keyword) ||
                 b.Id.ToString().ToLower().Contains(keyword) ||
-                (b.User != null && (b.User.FullName.ToLower().Contains(keyword) || b.User.Email.ToLower().Contains(keyword))) ||
+                (b.User != null && (b.User.FullName.ToLower().Contains(keyword) || (b.User.Email ?? string.Empty).ToLower().Contains(keyword))) ||
                 (b.Event != null && b.Event.Title.ToLower().Contains(keyword)));
         }
 

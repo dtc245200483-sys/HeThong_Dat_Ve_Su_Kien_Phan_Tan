@@ -27,7 +27,7 @@ public static class BookingEndpoints
         {
             var logger = loggerFactory.CreateLogger("Ticket.Api.Bookings");
 
-            if (request.EventId == Guid.Empty || request.UserId == Guid.Empty)
+            if (!request.UserId.HasValue || request.EventId == Guid.Empty || request.UserId == Guid.Empty)
             {
                 return Results.BadRequest(new { error = "EventId và UserId không được để trống." });
             }
@@ -56,14 +56,15 @@ public static class BookingEndpoints
                 return Results.Conflict(new { error = "Sự kiện hiện đang tạm đóng bán vé." });
             }
 
-            var userExists = await db.Users.AsNoTracking().AnyAsync(u => u.Id == request.UserId, ct);
+            var userExists = await db.Users.AsNoTracking().AnyAsync(u => u.Id == request.UserId!.Value, ct);
             if (!userExists)
             {
                 return Results.NotFound(new { error = $"Không tìm thấy người dùng với ID '{request.UserId}'." });
             }
 
+            var effectiveUserId = request.UserId!.Value;
             var hasPendingBooking = await db.Bookings.AsNoTracking().AnyAsync(b =>
-                b.UserId == request.UserId &&
+                b.UserId == effectiveUserId &&
                 b.EventId == request.EventId &&
                 b.Status == BookingStatus.Pending, ct);
 
@@ -83,7 +84,7 @@ public static class BookingEndpoints
             {
                 Id = Guid.NewGuid(),
                 EventId = request.EventId,
-                UserId = request.UserId,
+                UserId = effectiveUserId,
                 Quantity = request.Quantity,
                 Status = BookingStatus.Pending,
                 CorrelationId = correlationId,
