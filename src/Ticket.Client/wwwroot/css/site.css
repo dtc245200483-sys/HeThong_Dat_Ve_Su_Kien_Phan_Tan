@@ -1694,6 +1694,54 @@ a:hover {
   padding: 1.35rem;
 }
 
+/* Header & Demo Wallet Styles */
+.tn-wallet-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.84rem;
+  color: #065f46;
+  background-color: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  border-radius: 999px;
+  padding: 0.32rem 0.82rem;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.tn-wallet-pill:hover,
+.tn-wallet-pill.active {
+  background-color: #d1fae5;
+  border-color: #34d399;
+  color: #064e3b;
+  text-decoration: none;
+}
+
+.et-wallet-hero {
+  background: linear-gradient(135deg, #0b1a4a 0%, #14368a 60%, #1d4ed8 100%);
+  color: #ffffff;
+  border-radius: var(--et-radius-lg);
+  padding: 1.5rem 1.75rem;
+}
+
+.et-qr-demo-box {
+  background: #ffffff;
+  border: 1.5px dashed #93c5fd;
+  border-radius: 16px;
+  padding: 1.25rem;
+}
+
+.et-qr-demo-img {
+  width: 210px;
+  height: 210px;
+  max-width: 100%;
+  border-radius: 12px;
+  border: 1px solid var(--et-border);
+  background: #ffffff;
+  padding: 8px;
+}
+
 @media (max-width: 767.98px) {
   .et-booking-event-hero {
     flex-direction: column;

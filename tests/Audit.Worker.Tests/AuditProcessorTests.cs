@@ -13,10 +13,7 @@ public class AuditProcessorTests
 {
     [Theory]
     [InlineData("Confirmed", "BookingConfirmed", null)]
-    [InlineData("AwaitingPayment", "BookingAwaitingPayment", null)]
-    [InlineData("Expired", "BookingExpired", "Hết thời gian giữ vé 5 phút")]
-    [InlineData("RefundRequired", "BookingRefundRequired", "Chuyển thiếu tiền.")]
-    [InlineData("Rejected", "BookingRejected", "Hết vé")]
+    [InlineData("Rejected", "BookingRejected", "Hết vé.")]
     [InlineData("Cancelled", "BookingCancelled", null)]
     public async Task ProcessAsync_RecordsAuditLogAndProcessedMessage_ForEachOutcomeStatus(
         string status,

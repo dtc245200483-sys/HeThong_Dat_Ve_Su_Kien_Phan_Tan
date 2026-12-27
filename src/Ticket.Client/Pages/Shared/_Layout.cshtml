@@ -1,5 +1,6 @@
 @using Microsoft.AspNetCore.Authentication
 @using Microsoft.AspNetCore.Authentication.Cookies
+@using Ticket.Client.Services
 @using Ticket.Shared.Messaging
 @inject Ticket.Client.Services.TicketApiClient ApiClient
 @{
@@ -9,6 +10,15 @@
     var hubToken = isAuthenticated
         ? await Context.GetTokenAsync(CookieAuthenticationDefaults.AuthenticationScheme, "signalr_token")
         : null;
+    decimal headerWalletBalance = 0m;
+    if (isAuthenticated)
+    {
+        var walletResult = await ApiClient.GetMyWalletAsync(Context.RequestAborted);
+        if (walletResult.IsSuccess && walletResult.Data is not null)
+        {
+            headerWalletBalance = walletResult.Data.Balance;
+        }
+    }
 }
 <!DOCTYPE html>
 <html lang="vi">
@@ -22,7 +32,6 @@
     <script type="importmap"></script>
     <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
-    <link rel="stylesheet" href="~/Ticket.Client.styles.css" asp-append-version="true" />
 </head>
 <body class="d-flex flex-column min-vh-100"
       data-signalr-hub="@($"{ApiClient.PublicApiBaseUrl}/hubs/tickets")"
@@ -81,6 +90,22 @@
 
                             @if (isAuthenticated)
                             {
+                                <a class="tn-wallet-pill @(ViewData["ActiveNav"]?.ToString() == "Wallet" ? "active" : "")"
+                                   asp-page="/Wallet/Index"
+                                   id="navWalletLink"
+                                   title="Nạp tiền &amp; Lịch sử giao dịch">
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                        <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" />
+                                        <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" />
+                                    </svg>
+                                    <span>Số dư:</span>
+                                    <span class="fw-bold"
+                                          id="headerWalletBalance"
+                                          data-wallet-balance="@headerWalletBalance.ToString(System.Globalization.CultureInfo.InvariantCulture)">
+                                        @UiFormatters.FormatVnd(headerWalletBalance)
+                                    </span>
+                                </a>
+
                                 <div class="dropdown">
                                     <button class="tn-user-pill dropdown-toggle" type="button"
                                             id="navAccountMenuBtn" data-bs-toggle="dropdown" aria-expanded="false"
@@ -89,6 +114,12 @@
                                         <span class="fw-semibold">@displayName</span>
                                     </button>
                                     <ul class="dropdown-menu dropdown-menu-end tn-account-menu shadow-sm border" aria-labelledby="navAccountMenuBtn">
+                                        <li>
+                                            <a class="dropdown-item @(ViewData["ActiveNav"]?.ToString() == "Wallet" ? "active" : "")"
+                                               asp-page="/Wallet/Index" id="navMyWalletMenuLink">
+                                                Nạp tiền
+                                            </a>
+                                        </li>
                                         <li>
                                             <a class="dropdown-item @(ViewData["ActiveNav"]?.ToString() == "MyBookings" ? "active" : "")"
                                                asp-page="/Bookings/MyBookings" id="navMyBookingsLink">
@@ -234,6 +265,7 @@
                     <h3 class="et-footer-heading">Liên kết nhanh</h3>
                     <ul class="et-footer-links">
                         <li><a asp-page="/Index">Khám phá sự kiện</a></li>
+                        <li><a asp-page="/Wallet/Index">Nạp tiền</a></li>
                         <li><a asp-page="/Bookings/MyBookings">Vé của tôi</a></li>
                         <li><a asp-page="/Bookings/Status">Tra cứu đơn</a></li>
                         <li><a asp-page="/Privacy">Quy định sử dụng</a></li>

@@ -12,6 +12,7 @@ public class DetailsModel(TicketApiClient apiClient) : PageModel
 {
     public EventDetailDto? Event { get; private set; }
     public EventUserQuotaDto? MyQuota { get; private set; }
+    public decimal? WalletBalance { get; private set; }
     public string? ErrorNotice { get; private set; }
 
     [BindProperty]
@@ -69,11 +70,15 @@ public class DetailsModel(TicketApiClient apiClient) : PageModel
     private async Task<HttpStatusCode?> LoadDataAsync(Guid id, CancellationToken ct)
     {
         var eventTask = apiClient.GetEventByIdAsync(id, ct);
-        var quotaTask = User.Identity?.IsAuthenticated == true
+        var isAuthenticated = User.Identity?.IsAuthenticated == true;
+        var quotaTask = isAuthenticated
             ? apiClient.GetMyEventQuotaAsync(id, ct)
             : Task.FromResult(ApiResult<EventUserQuotaDto>.Fail("Anonymous"));
+        var walletTask = isAuthenticated
+            ? apiClient.GetMyWalletAsync(ct)
+            : Task.FromResult(ApiResult<WalletOverviewDto>.Fail("Anonymous"));
 
-        await Task.WhenAll(eventTask, quotaTask);
+        await Task.WhenAll(eventTask, quotaTask, walletTask);
 
         if (!eventTask.Result.IsSuccess)
         {
@@ -87,6 +92,11 @@ public class DetailsModel(TicketApiClient apiClient) : PageModel
         if (quotaTask.Result.IsSuccess)
         {
             MyQuota = quotaTask.Result.Data;
+        }
+
+        if (walletTask.Result.IsSuccess && walletTask.Result.Data is not null)
+        {
+            WalletBalance = walletTask.Result.Data.Balance;
         }
 
         return quotaTask.Result.StatusCode;

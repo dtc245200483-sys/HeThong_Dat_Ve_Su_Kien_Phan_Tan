@@ -115,7 +115,7 @@ else if (Model.Event is not null)
                             <h2 class="h5 fw-bold mb-0">Đặt vé tham dự</h2>
                             <div class="small text-muted">
                                 @(ev.Price > 0
-                                    ? "Giữ vé 5 phút để thanh toán VietQR"
+                                    ? "Xác nhận vé nguyên tử qua hàng đợi phân tán"
                                     : "Sự kiện miễn phí · Xác nhận tự động")
                             </div>
                         </div>
@@ -181,8 +181,22 @@ else if (Model.Event is not null)
                                 <span class="et-info-label mb-0">Tài khoản đặt vé</span>
                                 <span class="badge bg-primary">@User.Identity?.Name</span>
                             </div>
-                            <div class="small text-secondary" data-details-quota-text>
+                            <div class="small text-secondary mb-2" data-details-quota-text>
                                 Hạn mức sự kiện: Đã đặt/giữ <strong>@usedTickets / @ev.MaxTicketsPerUser</strong> vé (còn đặt thêm tối đa <strong>@remainingAllowance</strong> vé).
+                            </div>
+                            @{
+                                var walletVal = Model.WalletBalance ?? 0m;
+                            }
+                            <div class="d-flex justify-content-between align-items-center pt-2 border-top small">
+                                <span class="text-secondary">
+                                    Số dư tài khoản:
+                                    <strong class="text-success"
+                                            id="detailsWalletBalance"
+                                            data-details-wallet-balance="@walletVal.ToString(CultureInfo.InvariantCulture)">
+                                        @UiFormatters.FormatVnd(walletVal)
+                                    </strong>
+                                </span>
+                                <a class="fw-semibold text-decoration-none" asp-page="/Wallet/Index">Nạp tiền &rarr;</a>
                             </div>
                         </div>
 
@@ -198,8 +212,8 @@ else if (Model.Event is not null)
                         <form method="post" asp-page-handler="Book"
                               class="@(!isClosed && !isSoldOut && !isLockedBuy && !isQuotaExhausted ? "" : "d-none")"
                               data-details-book-form
-                              data-confirm-message="@(ev.Price > 0 ? "Xác nhận giữ vé cho sự kiện này? Hệ thống sẽ giữ vé tối đa 5 phút để bạn thanh toán qua VietQR." : "Xác nhận đặt vé miễn phí cho sự kiện này?")"
-                              data-confirm-ok="@(ev.Price > 0 ? "Đặt & Giữ vé" : "Xác nhận đặt vé")"
+                              data-confirm-message="Xác nhận đặt vé cho sự kiện này?"
+                              data-confirm-ok="Xác nhận đặt vé"
                               data-confirm-variant="primary">
                             <div class="mb-3">
                                 <label class="form-label d-block" for="qtyInput" data-details-qty-label>
@@ -212,7 +226,7 @@ else if (Model.Event is not null)
                                 </div>
                             </div>
 
-                            <div class="et-info-tile mb-4 d-flex justify-content-between align-items-center">
+                            <div class="et-info-tile mb-3 d-flex justify-content-between align-items-center">
                                 <span class="text-secondary fw-semibold">Tạm tính</span>
                                 <span class="et-price @(ev.Price <= 0 ? "is-free" : "")"
                                       id="bookingTotalPreview"
@@ -220,6 +234,16 @@ else if (Model.Event is not null)
                                     @UiFormatters.FormatPrice(ev.Price)
                                 </span>
                             </div>
+
+                            @if (ev.Price > 0)
+                            {
+                                var initialShort = (Model.WalletBalance ?? 0m) < ev.Price;
+                                <div id="walletInsufficientAlert"
+                                     class="et-alert et-alert-warning mb-3 small @(initialShort ? "" : "d-none")">
+                                    Số dư hiện tại chưa đủ cho số lượng vé đã chọn. Vui lòng
+                                    <a class="fw-semibold" asp-page="/Wallet/Index">nạp thêm tiền ngay</a>.
+                                </div>
+                            }
 
                             <div class="d-grid">
                                 <button type="submit" class="btn btn-primary py-2" id="detailsSubmitBookingBtn">
@@ -229,8 +253,8 @@ else if (Model.Event is not null)
 
                             <p class="small text-muted mt-3 mb-0">
                                 @(ev.Price > 0
-                                    ? "Sau khi giữ vé qua hàng đợi, hệ thống sẽ cấp mã VietQR giữ chỗ trong 5 phút."
-                                    : "Sự kiện miễn phí được xác nhận và cấp mã vé QR ngay sau khi xử lý.")
+                                    ? "Tiền vé sẽ được trừ từ số dư tài khoản sau khi giữ chỗ thành công."
+                                    : "Sự kiện miễn phí không trừ số dư tài khoản, được cấp mã vé QR ngay sau khi xác nhận.")
                             </p>
                         </form>
                     }

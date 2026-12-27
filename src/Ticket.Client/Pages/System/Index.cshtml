@@ -7,7 +7,7 @@
     ViewData["Title"] = "Giám sát hệ thống";
     ViewData["ActiveNav"] = "System";
 
-    var actions = new[] { "BookingAwaitingPayment", "BookingConfirmed", "BookingExpired", "BookingRefundRequired", "BookingRejected", "BookingCancelled" };
+    var actions = new[] { "BookingConfirmed", "BookingRejected", "BookingCancelled" };
 }
 
 <section class="et-page-header">
@@ -47,17 +47,7 @@
                         </span>
                     </div>
                     <div class="small text-muted mt-2">
-                        Tổng đơn: <strong>@ov.TotalBookings</strong> (Chờ: @ov.PendingBookings · Chờ QR: @ov.AwaitingPaymentBookings · OK: @ov.ConfirmedBookings · Hết hạn: @ov.ExpiredBookings ·
-                        @if (ov.RefundRequiredBookings > 0)
-                        {
-                            <a class="fw-semibold text-decoration-underline" style="color: #7e22ce;" asp-page="/Admin/Index" asp-fragment="adminRefundIssuesSection">
-                                Hoàn tiền: @ov.RefundRequiredBookings &rarr;
-                            </a>
-                        }
-                        else
-                        {
-                            <span>Hoàn tiền: @ov.RefundRequiredBookings</span>
-                        })
+                        Tổng đơn: <strong>@ov.TotalBookings</strong> (Chờ: @ov.PendingBookings · OK: @ov.ConfirmedBookings · Từ chối: @ov.RejectedBookings · Hủy: @ov.CancelledBookings)
                     </div>
                 </div>
             </div>
@@ -240,15 +230,6 @@
                                 <td class="small text-muted text-nowrap">@($"{UiFormatters.ToVietnamTime(log.OccurredAt):HH:mm:ss dd/MM/yyyy}")</td>
                                 <td>
                                     <span class="@UiFormatters.GetAuditActionBadgeClass(log.Action)">@UiFormatters.GetAuditActionLabel(log.Action)</span>
-                                    @if (log.Action == "BookingRefundRequired")
-                                    {
-                                        <div class="mt-1">
-                                            <a class="small fw-semibold text-decoration-none" style="color: #7e22ce;"
-                                               asp-page="/Admin/Index" asp-fragment="adminRefundIssuesSection">
-                                                Xử lý hoàn tiền &rarr;
-                                            </a>
-                                        </div>
-                                    }
                                 </td>
                                 <td>
                                     <a class="mono-id small text-decoration-none" asp-page="/Bookings/Status" asp-route-id="@log.BookingId">

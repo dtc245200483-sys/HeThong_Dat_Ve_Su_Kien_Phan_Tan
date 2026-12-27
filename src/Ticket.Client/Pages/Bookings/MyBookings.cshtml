@@ -5,7 +5,7 @@
     ViewData["Title"] = "Vé của tôi";
     ViewData["ActiveNav"] = "MyBookings";
 
-    var statuses = new[] { "Pending", "AwaitingPayment", "Confirmed", "RefundRequired", "Expired", "Rejected", "Cancelled" };
+    var statuses = new[] { "Pending", "Confirmed", "Rejected", "Cancelled" };
     var dismissibleCount = Model.Bookings.Count(UiFormatters.IsDismissibleBooking);
 }
 
@@ -15,14 +15,14 @@
             <div>
                 <h1 class="et-page-title mb-1">Vé của tôi</h1>
                 <p class="et-page-sub mb-0">
-                    Theo dõi lịch sử đặt vé, hoàn tất thanh toán QR đúng hạn và xuất trình vé điện tử khi tham dự.
+                    Theo dõi lịch sử đặt vé, xuất trình vé điện tử QR khi tham dự hoặc dọn thông báo cũ.
                 </p>
             </div>
             <div class="d-flex flex-wrap gap-2">
                 @if (dismissibleCount > 0)
                 {
                     <form method="post" asp-page-handler="DismissCompleted" class="d-inline"
-                          data-confirm-message="Xóa tất cả @dismissibleCount thông báo đơn cũ (đã hủy, hết hạn giữ vé, bị từ chối hoặc sự kiện đã qua) khỏi danh sách Vé của tôi? Các vé còn hiệu lực, đang giữ chỗ và đang chờ hoàn tiền vẫn được giữ nguyên."
+                          data-confirm-message="Xóa tất cả @dismissibleCount thông báo đơn cũ (đã hủy, bị từ chối hoặc sự kiện đã qua) khỏi danh sách Vé của tôi? Các vé còn hiệu lực và đơn đang xử lý vẫn được giữ nguyên."
                           data-confirm-ok="Xóa @dismissibleCount thông báo cũ"
                           data-confirm-variant="danger">
                         <input type="hidden" name="status" value="@Model.Status" />
@@ -93,18 +93,13 @@
                 var railClass = b.Status switch
                 {
                     "Confirmed" => "is-confirmed",
-                    "AwaitingPayment" => "is-awaiting",
                     "Pending" => "is-pending",
-                    "RefundRequired" => "is-refund",
-                    "Rejected" or "Expired" => "is-rejected",
+                    "Rejected" => "is-rejected",
                     _ => "is-cancelled"
                 };
 
-                var isAwaiting = b.Status == "AwaitingPayment";
                 var isConfirmed = b.Status == "Confirmed";
-                var isRefundRequired = b.Status == "RefundRequired";
-                var isPaidCancel = isConfirmed && b.PaidAt.HasValue && b.TotalAmount > 0m;
-                var canCancel = isAwaiting || isConfirmed;
+                var canCancel = isConfirmed;
                 var isDismissible = UiFormatters.IsDismissibleBooking(b);
                 var imgUrl = UiFormatters.ResolveEventImageUrl(b.EventImageUrl, b.EventCategory);
 
@@ -133,25 +128,10 @@
                                     </span>
                                 </div>
 
-                                @if (isAwaiting && b.PaymentExpiresAt.HasValue)
-                                {
-                                    <div class="small text-primary fw-semibold mt-2">
-                                        Mã CK: <span class="mono-id badge bg-primary-subtle text-primary border">@b.PaymentCode</span>
-                                        · Hạn thanh toán: @($"{UiFormatters.ToVietnamTime(b.PaymentExpiresAt.Value):HH:mm:ss dd/MM/yyyy}")
-                                    </div>
-                                }
-                                else if (isConfirmed && b.Tickets is { Count: > 0 })
+                                @if (isConfirmed && b.Tickets is { Count: > 0 })
                                 {
                                     <div class="small text-success fw-medium mt-2">
                                         Đã cấp @b.Tickets.Count vé điện tử QR (@string.Join(", ", b.Tickets.Select(t => t.TicketCode)))
-                                    </div>
-                                }
-                                else if (isRefundRequired)
-                                {
-                                    <div class="small fw-medium mt-2" style="color: #7e22ce;">
-                                        @(string.IsNullOrWhiteSpace(b.RejectionReason)
-                                            ? "Đang chờ Admin đối soát hoàn tiền. Bấm 'Gửi STK / Theo dõi' để nhập tài khoản nhận hoàn tiền."
-                                            : b.RejectionReason)
                                     </div>
                                 }
                                 else if (!string.IsNullOrWhiteSpace(b.RejectionReason))
@@ -182,36 +162,22 @@
                         </div>
 
                         <div class="d-flex flex-column gap-2">
-                            @if (isRefundRequired)
-                            {
-                                <a class="btn btn-sm btn-primary"
-                                   asp-page="/Bookings/Status" asp-route-id="@b.Id" asp-fragment="refundRequestSection">
-                                    Gửi STK / Theo dõi
-                                </a>
-                            }
-                            else
-                            {
-                                <a class="btn btn-sm @(isAwaiting ? "btn-primary" : "btn-outline-primary")"
-                                   asp-page="/Bookings/Status" asp-route-id="@b.Id">
-                                    @(isAwaiting ? "Thanh toán QR" : isConfirmed ? "Xem vé QR" : "Theo dõi")
-                                </a>
-                            }
+                            <a class="btn btn-sm btn-outline-primary"
+                               asp-page="/Bookings/Status" asp-route-id="@b.Id">
+                                @(isConfirmed ? "Xem vé QR" : "Theo dõi")
+                            </a>
 
                             @if (canCancel)
                             {
-                                var msg = isAwaiting
-                                    ? $"Bạn chưa thanh toán nên việc hủy sẽ trả ngay {b.Quantity} vé về cho sự kiện '{b.EventTitle}'. Tiếp tục?"
-                                    : isPaidCancel
-                                        ? $"Đơn đã thanh toán {UiFormatters.FormatPrice(b.TotalAmount)}. Hủy đơn sẽ trả vé về sự kiện và chuyển sang 'Cần hoàn tiền'. Tiếp tục?"
-                                        : $"Xác nhận hủy {b.Quantity} vé của sự kiện '{b.EventTitle}' và hoàn lại số lượng vé về kho?";
+                                var msg = $"Xác nhận hủy {b.Quantity} vé của sự kiện '{b.EventTitle}'? Mã vé QR sẽ bị vô hiệu hóa, số lượng vé trả lại sự kiện và tiền đã mua (nếu có) sẽ tự động hoàn về số dư tài khoản.";
                                 <form method="post" asp-page-handler="Cancel" class="d-grid"
                                       data-confirm-message="@msg"
-                                      data-confirm-ok="@(isAwaiting ? "Hủy giữ vé" : isPaidCancel ? "Hủy & Yêu cầu hoàn tiền" : "Xác nhận hủy vé")"
+                                      data-confirm-ok="Xác nhận hủy vé"
                                       data-confirm-variant="danger">
                                     <input type="hidden" name="id" value="@b.Id" />
                                     <input type="hidden" name="status" value="@Model.Status" />
                                     <button type="submit" class="btn btn-sm btn-outline-danger">
-                                        @(isAwaiting ? "Hủy giữ vé" : isPaidCancel ? "Hủy & Hoàn tiền" : "Hủy vé")
+                                        Hủy vé
                                     </button>
                                 </form>
                             }

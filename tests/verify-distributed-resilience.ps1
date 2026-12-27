@@ -160,7 +160,9 @@ function Cleanup-StressData {
 DELETE FROM ProcessedMessages WHERE MessageId IN (SELECT Id FROM OutboxMessages WHERE CorrelationId LIKE 'resilience-%');
 DELETE FROM AuditLogs WHERE EventId IN ('$StressEvent1', '$StressEvent2', '$StressEvent3');
 DELETE FROM OutboxMessages WHERE CorrelationId LIKE 'resilience-%';
-DELETE FROM PaymentTransactions WHERE BookingId IN (SELECT Id FROM Bookings WHERE EventId IN ('$StressEvent1', '$StressEvent2', '$StressEvent3'));
+DELETE FROM WalletTransactions WHERE BookingId IN (SELECT Id FROM Bookings WHERE EventId IN ('$StressEvent1', '$StressEvent2', '$StressEvent3'))
+   OR UserId IN (SELECT Id FROM Users WHERE Email LIKE 'resilience-stress-%@test.local');
+DELETE FROM WalletTopUps WHERE UserId IN (SELECT Id FROM Users WHERE Email LIKE 'resilience-stress-%@test.local');
 DELETE FROM TicketPasses WHERE EventId IN ('$StressEvent1', '$StressEvent2', '$StressEvent3');
 DELETE FROM Bookings WHERE EventId IN ('$StressEvent1', '$StressEvent2', '$StressEvent3');
 DELETE FROM Events WHERE Id IN ('$StressEvent1', '$StressEvent2', '$StressEvent3');
@@ -238,7 +240,8 @@ VALUES
     finally {
         $regHttp.Dispose()
     }
-    Write-Host "[OK] Da tao du lieu test tam thoi (Admin JWT + 100 Customer JWTs + 3 stress events)." -ForegroundColor Green
+    Invoke-SqlExec "UPDATE Users SET WalletBalance = 1000000 WHERE Email LIKE 'resilience-stress-%@test.local';"
+    Write-Host "[OK] Da tao du lieu test tam thoi (Admin JWT + 100 Customer JWTs co 1.000.000 d vi demo + 3 stress events)." -ForegroundColor Green
 
     # ------------------------------------------------------------
     # SCENARIO 1: 100 Concurrent Requests vs 10 Tickets
@@ -256,14 +259,14 @@ VALUES
         return ($pending -eq 0 -and $audit -eq 100)
     }
 
-    $awaiting1 = [int](Invoke-SqlScalar "SELECT COUNT(*) FROM Bookings WHERE EventId = '$StressEvent1' AND Status = 'AwaitingPayment'")
+    $confirmed1 = [int](Invoke-SqlScalar "SELECT COUNT(*) FROM Bookings WHERE EventId = '$StressEvent1' AND Status = 'Confirmed'")
     $rejected1 = [int](Invoke-SqlScalar "SELECT COUNT(*) FROM Bookings WHERE EventId = '$StressEvent1' AND Status = 'Rejected'")
     $avail1 = [int](Invoke-SqlScalar "SELECT AvailableTickets FROM Events WHERE Id = '$StressEvent1'")
 
-    if ($awaiting1 -ne 10 -or $rejected1 -ne 90 -or $avail1 -ne 0) {
-        throw "Sai ket qua concurrency! AwaitingPayment=$awaiting1 (expect 10), Rejected=$rejected1 (expect 90), Available=$avail1 (expect 0)"
+    if ($confirmed1 -ne 10 -or $rejected1 -ne 90 -or $avail1 -ne 0) {
+        throw "Sai ket qua concurrency! Confirmed=$confirmed1 (expect 10), Rejected=$rejected1 (expect 90), Available=$avail1 (expect 0)"
     }
-    Write-Host "[PASS 1/4] 100 concurrent requests -> AwaitingPayment=10, Rejected=90, AvailableTickets=0, AuditLogs=100." -ForegroundColor Green
+    Write-Host "[PASS 1/4] 100 concurrent requests -> Confirmed=10, Rejected=90, AvailableTickets=0, AuditLogs=100." -ForegroundColor Green
 
     # ------------------------------------------------------------
     # SCENARIO 2: Stop booking-worker -> 3 bookings -> Start booking-worker
@@ -287,15 +290,15 @@ VALUES
     Write-Host "  -> Xac nhan 3 don dang cho an toan trong RabbitMQ (queue >= 3, DB Pending = 3)." -ForegroundColor Gray
 
     docker compose start booking-worker | Out-Null
-    Wait-Until "booking-worker bat lai va giu ve 3 don thanh AwaitingPayment" 30 {
-        $held = [int](Invoke-SqlScalar "SELECT COUNT(*) FROM Bookings WHERE EventId = '$StressEvent2' AND Status = 'AwaitingPayment'")
-        return ($held -eq 3)
+    Wait-Until "booking-worker bat lai va xac nhan 3 don thanh Confirmed" 30 {
+        $conf2 = [int](Invoke-SqlScalar "SELECT COUNT(*) FROM Bookings WHERE EventId = '$StressEvent2' AND Status = 'Confirmed'")
+        return ($conf2 -eq 3)
     }
     $avail2 = [int](Invoke-SqlScalar "SELECT AvailableTickets FROM Events WHERE Id = '$StressEvent2'")
     if ($avail2 -ne 4) {
         throw "AvailableTickets cua StressEvent2 phai con 4, nhung con $avail2."
     }
-    Write-Host "[PASS 2/4] Tat/bat booking-worker: 0 don mat, ca 3 don deu giu ve AwaitingPayment (ton kho 10 -> 4)." -ForegroundColor Green
+    Write-Host "[PASS 2/4] Tat/bat booking-worker: 0 don mat, ca 3 don deu Confirmed va tru vi (ton kho 10 -> 4)." -ForegroundColor Green
 
     # ------------------------------------------------------------
     # SCENARIO 3: Stop rabbitmq -> 1 booking (Outbox buffer) -> Start rabbitmq
@@ -317,12 +320,12 @@ VALUES
     Write-Host "  -> API van nhan don 202 Accepted; OutboxMessages giu ban ghi voi PublishedAt = NULL." -ForegroundColor Gray
 
     docker compose start rabbitmq | Out-Null
-    Wait-Until "RabbitMQ khoi dong xong, Outbox day bu va booking chuyen AwaitingPayment" 45 {
+    Wait-Until "RabbitMQ khoi dong xong, Outbox day bu va booking chuyen Confirmed" 45 {
         $pub = [int](Invoke-SqlScalar "SELECT COUNT(*) FROM OutboxMessages WHERE CorrelationId = '$corrOff' AND EventType = 'BookingRequestedEvent' AND PublishedAt IS NOT NULL")
-        $held = [int](Invoke-SqlScalar "SELECT COUNT(*) FROM Bookings WHERE CorrelationId = '$corrOff' AND Status = 'AwaitingPayment'")
-        return ($pub -eq 1 -and $held -eq 1)
+        $confOff = [int](Invoke-SqlScalar "SELECT COUNT(*) FROM Bookings WHERE CorrelationId = '$corrOff' AND Status = 'Confirmed'")
+        return ($pub -eq 1 -and $confOff -eq 1)
     }
-    Write-Host "[PASS 3/4] Tat/bat rabbitmq: API khong sap, Outbox day bu va don giu ve AwaitingPayment (CorrelationId=$corrOff)." -ForegroundColor Green
+    Write-Host "[PASS 3/4] Tat/bat rabbitmq: API khong sap, Outbox day bu va don Confirmed (CorrelationId=$corrOff)." -ForegroundColor Green
 
     # ------------------------------------------------------------
     # SCENARIO 4: Scale booking-worker=3 & Load Sharing

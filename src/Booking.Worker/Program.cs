@@ -36,9 +36,7 @@ builder.Services.Configure<PaymentOptions>(
 
 builder.Services.AddSingleton<WorkerHealthState>();
 builder.Services.AddSingleton<BookingProcessor>();
-builder.Services.AddSingleton<PaymentExpiryProcessor>();
 builder.Services.AddHostedService<BookingConsumerWorker>();
-builder.Services.AddHostedService<PaymentExpiryWorker>();
 
 builder.Services.AddHealthChecks()
     .AddCheck<WorkerHealthCheck>("booking_worker");

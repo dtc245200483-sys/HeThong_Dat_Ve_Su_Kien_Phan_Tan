@@ -66,7 +66,7 @@ public static class UserEndpoints
                 {
                     return Results.BadRequest(new
                     {
-                        error = $"Trạng thái '{status}' không hợp lệ. Các giá trị hợp lệ: Pending, AwaitingPayment, Confirmed, Expired, RefundRequired, Rejected, Cancelled."
+                        error = $"Trạng thái '{status}' không hợp lệ. Các giá trị hợp lệ: Pending, Confirmed, Rejected, Cancelled."
                     });
                 }
 

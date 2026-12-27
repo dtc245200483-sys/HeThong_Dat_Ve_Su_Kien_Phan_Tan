@@ -29,7 +29,7 @@ public class BookingProcessorTests
     }
 
     [Fact]
-    public async Task ProcessAsync_TransitionsPaidEventToAwaitingPayment_WithFiveMinuteHoldAndPaymentCode()
+    public async Task ProcessAsync_ConfirmsPaidEventAndIssuesTicketPasses_WhenTicketsAvailable()
     {
         await using var services = BuildSqliteInMemoryServices(out var connection);
         await using var _ = connection;
@@ -42,7 +42,7 @@ public class BookingProcessorTests
         using (var scope = services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
-            db.Users.Add(new User { Id = userId, FullName = "User A", Email = "a@test.com", PhoneNumber = "0900000001" });
+            db.Users.Add(new User { Id = userId, FullName = "User A", Email = "a@test.com", PhoneNumber = "0900000001", WalletBalance = 500_000m });
             db.Events.Add(new Event
             {
                 Id = eventId,
@@ -73,25 +73,30 @@ public class BookingProcessorTests
         var outcome = await processor.ProcessAsync(new BookingRequestedEvent(
             messageId, bookingId, eventId, userId, 3, "corr-ok", DateTimeOffset.UtcNow));
 
-        Assert.Equal(BookingProcessOutcome.AwaitingPayment, outcome);
+        Assert.Equal(BookingProcessOutcome.Confirmed, outcome);
 
         using (var scope = services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
             var ev = await db.Events.FirstAsync(e => e.Id == eventId);
+            var user = await db.Users.FirstAsync(u => u.Id == userId);
             var booking = await db.Bookings.FirstAsync(b => b.Id == bookingId);
             var processed = await db.ProcessedMessages.FirstOrDefaultAsync(p => p.MessageId == messageId);
+            var walletTx = await db.WalletTransactions.FirstOrDefaultAsync(t => t.BookingId == bookingId);
 
             Assert.Equal(2, ev.AvailableTickets);
-            Assert.Equal(BookingStatus.AwaitingPayment, booking.Status);
+            Assert.Equal(200_000m, user.WalletBalance);
+            Assert.Equal(BookingStatus.Confirmed, booking.Status);
             Assert.Equal(300000m, booking.TotalAmount);
-            Assert.NotNull(booking.PaymentCode);
-            Assert.StartsWith("TN", booking.PaymentCode);
-            Assert.NotNull(booking.PaymentExpiresAt);
-            Assert.InRange((booking.PaymentExpiresAt.Value - DateTimeOffset.UtcNow).TotalMinutes, 4.5, 5.2);
+            Assert.NotNull(booking.PaidAt);
             Assert.NotNull(booking.ProcessedAt);
             Assert.NotNull(processed);
-            Assert.Equal(0, await db.TicketPasses.CountAsync(p => p.BookingId == bookingId));
+            Assert.NotNull(walletTx);
+            Assert.Equal(WalletTransactionType.Purchase, walletTx.Type);
+            Assert.Equal(300_000m, walletTx.Amount);
+            Assert.Equal(500_000m, walletTx.BalanceBefore);
+            Assert.Equal(200_000m, walletTx.BalanceAfter);
+            Assert.Equal(3, await db.TicketPasses.CountAsync(p => p.BookingId == bookingId));
         }
     }
 
@@ -145,11 +150,13 @@ public class BookingProcessorTests
         using (var scope = services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+            var user = await db.Users.FirstAsync(u => u.Id == userId);
             var booking = await db.Bookings.Include(b => b.TicketPasses).FirstAsync(b => b.Id == bookingId);
             Assert.Equal(BookingStatus.Confirmed, booking.Status);
             Assert.NotNull(booking.PaidAt);
-            Assert.Null(booking.PaymentCode);
-            Assert.Null(booking.PaymentExpiresAt);
+            Assert.Equal(0m, booking.TotalAmount);
+            Assert.Equal(0m, user.WalletBalance);
+            Assert.Equal(0, await db.WalletTransactions.CountAsync(t => t.BookingId == bookingId));
             Assert.Equal(2, booking.TicketPasses.Count);
             Assert.All(booking.TicketPasses, p => Assert.StartsWith("TK-", p.TicketCode));
             Assert.Equal(2, booking.TicketPasses.Select(p => p.TicketCode).Distinct().Count());
@@ -229,7 +236,7 @@ public class BookingProcessorTests
         using (var scope = services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
-            db.Users.Add(new User { Id = userId, FullName = "User C", Email = "c@test.com", PhoneNumber = "0900000003" });
+            db.Users.Add(new User { Id = userId, FullName = "User C", Email = "c@test.com", PhoneNumber = "0900000003", WalletBalance = 500_000m });
             db.Events.Add(new Event
             {
                 Id = eventId,
@@ -263,7 +270,7 @@ public class BookingProcessorTests
         var first = await processor.ProcessAsync(evt);
         var second = await processor.ProcessAsync(evt);
 
-        Assert.Equal(BookingProcessOutcome.AwaitingPayment, first);
+        Assert.Equal(BookingProcessOutcome.Confirmed, first);
         Assert.Equal(BookingProcessOutcome.DuplicateSkipped, second);
 
         using (var scope = services.CreateScope())
@@ -381,8 +388,8 @@ public class BookingProcessorTests
                 await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
 
                 db.Users.AddRange(
-                    new User { Id = user1Id, FullName = "User 1", Email = "u1@test.com", PhoneNumber = "0900000011" },
-                    new User { Id = user2Id, FullName = "User 2", Email = "u2@test.com", PhoneNumber = "0900000012" });
+                    new User { Id = user1Id, FullName = "User 1", Email = "u1@test.com", PhoneNumber = "0900000011", WalletBalance = 1_000_000m },
+                    new User { Id = user2Id, FullName = "User 2", Email = "u2@test.com", PhoneNumber = "0900000012", WalletBalance = 1_000_000m });
 
                 db.Events.Add(new Event
                 {
@@ -430,7 +437,7 @@ public class BookingProcessorTests
 
             var outcomes = await Task.WhenAll(task1, task2);
 
-            Assert.Single(outcomes, o => o == BookingProcessOutcome.AwaitingPayment);
+            Assert.Single(outcomes, o => o == BookingProcessOutcome.Confirmed);
             Assert.Single(outcomes, o => o == BookingProcessOutcome.Rejected);
 
             using (var scope = services.CreateScope())
@@ -476,13 +483,15 @@ public class BookingProcessorTests
                     {
                         Id = userId,
                         FullName = "Outcome Tester 1",
-                        Email = "outcome1@ictu.edu.vn"
+                        Email = "outcome1@ictu.edu.vn",
+                        WalletBalance = 500_000m
                     },
                     new User
                     {
                         Id = user2Id,
                         FullName = "Outcome Tester 2",
-                        Email = "outcome2@ictu.edu.vn"
+                        Email = "outcome2@ictu.edu.vn",
+                        WalletBalance = 500_000m
                     });
 
                 db.Events.Add(new Event
@@ -538,10 +547,10 @@ public class BookingProcessorTests
                     .ToListAsync();
 
                 Assert.Equal(2, outcomes.Count);
-                var awaitingMsg = Assert.Single(outcomes, m => m.CorrelationId == "outbox-ok");
+                var confirmedMsg = Assert.Single(outcomes, m => m.CorrelationId == "outbox-ok");
                 var rejectedMsg = Assert.Single(outcomes, m => m.CorrelationId == "outbox-fail");
-                Assert.Contains("\"Status\":\"AwaitingPayment\"", awaitingMsg.Payload);
-                Assert.Contains("\"AvailableTickets\":0", awaitingMsg.Payload);
+                Assert.Contains("\"Status\":\"Confirmed\"", confirmedMsg.Payload);
+                Assert.Contains("\"AvailableTickets\":0", confirmedMsg.Payload);
                 Assert.Contains("\"Status\":\"Rejected\"", rejectedMsg.Payload);
             }
         }
@@ -680,52 +689,47 @@ public class BookingProcessorTests
     }
 
     [Fact]
-    public async Task ProcessAsync_CountsAwaitingPaymentTowardPerUserQuota_SoUserCannotOverholdTickets()
+    public async Task ProcessAsync_RejectsAndRestoresStock_WhenWalletBalanceInsufficient()
     {
         await using var services = BuildSqliteInMemoryServices(out var connection);
         await using var _ = connection;
 
         var eventId = Guid.NewGuid();
         var userId = Guid.NewGuid();
-        var newBookingId = Guid.NewGuid();
+        var bookingId = Guid.NewGuid();
+        var messageId = Guid.NewGuid();
 
         using (var scope = services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
-            db.Users.Add(new User { Id = userId, FullName = "Hold User", Email = "hold@test.com", PhoneNumber = "0900000091" });
+            db.Users.Add(new User
+            {
+                Id = userId,
+                FullName = "Low Wallet User",
+                Email = "low-wallet@test.com",
+                PhoneNumber = "0900000055",
+                WalletBalance = 150_000m
+            });
             db.Events.Add(new Event
             {
                 Id = eventId,
-                Title = "Quota Hold Event",
-                Venue = "Hall H",
+                Title = "VIP Show",
+                Venue = "Opera House",
                 EventDate = DateTimeOffset.UtcNow.AddDays(5),
                 Category = "Concert",
                 TotalTickets = 20,
-                AvailableTickets = 17,
-                Price = 200000,
-                MaxTicketsPerUser = 4
+                AvailableTickets = 10,
+                Price = 200_000m
             });
-            db.Bookings.AddRange(
-                new BookingEntity
-                {
-                    Id = Guid.NewGuid(),
-                    EventId = eventId,
-                    UserId = userId,
-                    Quantity = 3,
-                    Status = BookingStatus.AwaitingPayment,
-                    PaymentCode = "TNHOLD01",
-                    PaymentExpiresAt = DateTimeOffset.UtcNow.AddMinutes(4),
-                    CorrelationId = "hold-prev"
-                },
-                new BookingEntity
-                {
-                    Id = newBookingId,
-                    EventId = eventId,
-                    UserId = userId,
-                    Quantity = 2,
-                    Status = BookingStatus.Pending,
-                    CorrelationId = "hold-over"
-                });
+            db.Bookings.Add(new BookingEntity
+            {
+                Id = bookingId,
+                EventId = eventId,
+                UserId = userId,
+                Quantity = 2,
+                Status = BookingStatus.Pending,
+                CorrelationId = "wallet-low"
+            });
             await db.SaveChangesAsync();
         }
 
@@ -734,7 +738,7 @@ public class BookingProcessorTests
             NullLogger<BookingProcessor>.Instance);
 
         var outcome = await processor.ProcessAsync(new BookingRequestedEvent(
-            Guid.NewGuid(), newBookingId, eventId, userId, 2, "hold-over", DateTimeOffset.UtcNow));
+            messageId, bookingId, eventId, userId, 2, "wallet-low", DateTimeOffset.UtcNow));
 
         Assert.Equal(BookingProcessOutcome.Rejected, outcome);
 
@@ -742,94 +746,112 @@ public class BookingProcessorTests
         {
             var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
             var ev = await db.Events.FirstAsync(e => e.Id == eventId);
-            Assert.Equal(17, ev.AvailableTickets);
+            var user = await db.Users.FirstAsync(u => u.Id == userId);
+            var booking = await db.Bookings.FirstAsync(b => b.Id == bookingId);
+
+            Assert.Equal(10, ev.AvailableTickets);
+            Assert.Equal(150_000m, user.WalletBalance);
+            Assert.Equal(BookingStatus.Rejected, booking.Status);
+            Assert.Contains("Số dư ví không đủ", booking.RejectionReason ?? string.Empty);
+            Assert.Equal(0, await db.WalletTransactions.CountAsync(t => t.BookingId == bookingId));
+            Assert.Equal(0, await db.TicketPasses.CountAsync(p => p.BookingId == bookingId));
         }
     }
 
     [Fact]
-    public async Task PaymentExpiryProcessor_ReclaimsExpiredHoldsOnlyOnceUnderConcurrency_AndSkipsActiveHolds()
+    public async Task ProcessAsync_ConcurrentBookingsSameUserAcrossTwoEvents_NeverOverdrawsWallet()
     {
-        var dbPath = Path.Combine(Path.GetTempPath(), $"expiry_race_{Guid.NewGuid():N}.db");
+        var dbPath = Path.Combine(Path.GetTempPath(), $"wallet_race_{Guid.NewGuid():N}.db");
         try
         {
             await using var services = new ServiceCollection()
-                .AddDbContext<TicketingDbContext>(opt => opt.UseSqlite($"Data Source={dbPath};Default Timeout=5"))
+                .AddDbContext<TicketingDbContext>(opt => opt.UseSqlite($"Data Source={dbPath};Default Timeout=30;Pooling=False"))
                 .BuildServiceProvider();
 
-            var eventId = Guid.NewGuid();
             var userId = Guid.NewGuid();
-            var expiredId = Guid.NewGuid();
-            var activeId = Guid.NewGuid();
+            var event1Id = Guid.NewGuid();
+            var event2Id = Guid.NewGuid();
+            var booking1Id = Guid.NewGuid();
+            var booking2Id = Guid.NewGuid();
 
             using (var scope = services.CreateScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
                 await db.Database.EnsureCreatedAsync();
                 await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
+                await db.Database.ExecuteSqlRawAsync("PRAGMA busy_timeout=30000;");
 
-                db.Users.Add(new User { Id = userId, FullName = "Expiry Tester", Email = "exp@test.com" });
-                db.Events.Add(new Event
+                db.Users.Add(new User
                 {
-                    Id = eventId,
-                    Title = "Expiry Event",
-                    Venue = "Hall E",
-                    EventDate = DateTimeOffset.UtcNow.AddDays(5),
-                    Category = "Concert",
-                    TotalTickets = 10,
-                    AvailableTickets = 5,
-                    Price = 250000
+                    Id = userId,
+                    FullName = "Single Wallet Racer",
+                    Email = "wallet-racer@test.com",
+                    WalletBalance = 300_000m
                 });
+                db.Events.AddRange(
+                    new Event
+                    {
+                        Id = event1Id,
+                        Title = "Event One",
+                        Venue = "V1",
+                        EventDate = DateTimeOffset.UtcNow.AddDays(5),
+                        Category = "Music",
+                        TotalTickets = 10,
+                        AvailableTickets = 10,
+                        Price = 200_000m
+                    },
+                    new Event
+                    {
+                        Id = event2Id,
+                        Title = "Event Two",
+                        Venue = "V2",
+                        EventDate = DateTimeOffset.UtcNow.AddDays(6),
+                        Category = "Music",
+                        TotalTickets = 10,
+                        AvailableTickets = 10,
+                        Price = 200_000m
+                    });
                 db.Bookings.AddRange(
                     new BookingEntity
                     {
-                        Id = expiredId,
-                        EventId = eventId,
+                        Id = booking1Id,
+                        EventId = event1Id,
                         UserId = userId,
-                        Quantity = 3,
-                        TotalAmount = 750000m,
-                        Status = BookingStatus.AwaitingPayment,
-                        PaymentCode = "TNEXP001",
-                        PaymentExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1),
-                        CorrelationId = "exp-1"
+                        Quantity = 1,
+                        Status = BookingStatus.Pending,
+                        CorrelationId = "w-race-1"
                     },
                     new BookingEntity
                     {
-                        Id = activeId,
-                        EventId = eventId,
+                        Id = booking2Id,
+                        EventId = event2Id,
                         UserId = userId,
-                        Quantity = 2,
-                        TotalAmount = 500000m,
-                        Status = BookingStatus.AwaitingPayment,
-                        PaymentCode = "TNACT002",
-                        PaymentExpiresAt = DateTimeOffset.UtcNow.AddMinutes(4),
-                        CorrelationId = "act-2"
+                        Quantity = 1,
+                        Status = BookingStatus.Pending,
+                        CorrelationId = "w-race-2"
                     });
                 await db.SaveChangesAsync();
             }
 
-            var expiryProcessor = new PaymentExpiryProcessor(
+            var processor = new BookingProcessor(
                 services.GetRequiredService<IServiceScopeFactory>(),
-                NullLogger<PaymentExpiryProcessor>.Instance);
+                NullLogger<BookingProcessor>.Instance);
 
-            var results = await Task.WhenAll(
-                expiryProcessor.ExpireOverdueBatchAsync(),
-                expiryProcessor.ExpireOverdueBatchAsync());
+            var t1 = Task.Run(() => processor.ProcessAsync(new BookingRequestedEvent(
+                Guid.NewGuid(), booking1Id, event1Id, userId, 1, "w-race-1", DateTimeOffset.UtcNow)));
+            var t2 = Task.Run(() => processor.ProcessAsync(new BookingRequestedEvent(
+                Guid.NewGuid(), booking2Id, event2Id, userId, 1, "w-race-2", DateTimeOffset.UtcNow)));
 
-            Assert.Equal(1, results.Sum());
+            var outcomes = await Task.WhenAll(t1, t2);
+            Assert.Single(outcomes, o => o == BookingProcessOutcome.Confirmed);
+            Assert.Single(outcomes, o => o == BookingProcessOutcome.Rejected);
 
             using (var scope = services.CreateScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
-                var ev = await db.Events.FirstAsync(e => e.Id == eventId);
-                var expBooking = await db.Bookings.FirstAsync(b => b.Id == expiredId);
-                var actBooking = await db.Bookings.FirstAsync(b => b.Id == activeId);
-                var outbox = await db.OutboxMessages.SingleAsync(m => m.CorrelationId == "exp-1");
-
-                Assert.Equal(8, ev.AvailableTickets);
-                Assert.Equal(BookingStatus.Expired, expBooking.Status);
-                Assert.Equal(BookingStatus.AwaitingPayment, actBooking.Status);
-                Assert.Contains("\"Status\":\"Expired\"", outbox.Payload);
-                Assert.Contains("\"AvailableTickets\":8", outbox.Payload);
+                var user = await db.Users.FirstAsync(u => u.Id == userId);
+                Assert.Equal(100_000m, user.WalletBalance);
+                Assert.Equal(1, await db.WalletTransactions.CountAsync(t => t.UserId == userId && t.Type == WalletTransactionType.Purchase));
             }
         }
         finally

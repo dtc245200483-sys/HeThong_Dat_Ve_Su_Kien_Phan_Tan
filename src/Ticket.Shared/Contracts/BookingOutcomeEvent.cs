@@ -14,4 +14,5 @@ public record BookingOutcomeEvent(
     int AvailableTickets,
     int TotalTickets,
     string CorrelationId,
-    DateTimeOffset OccurredAt);
+    DateTimeOffset OccurredAt,
+    decimal? WalletBalance = null);

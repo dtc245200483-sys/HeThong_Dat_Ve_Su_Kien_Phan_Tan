@@ -118,10 +118,25 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // 3. Quantity stepper & live total calculation on Event Details page
+    // 3. Quantity stepper & live total + wallet sufficiency preview on Event Details page
     const qtyInput = document.getElementById('qtyInput');
     const totalEl = document.getElementById('bookingTotalPreview');
+    const walletInsufficientEl = document.getElementById('walletInsufficientAlert');
+    const detailsWalletEl = document.getElementById('detailsWalletBalance');
     const getMaxQty = () => qtyInput ? Number(qtyInput.getAttribute('max') || '10') : 10;
+
+    const formatVndJs = (value) => Number(value || 0).toLocaleString('vi-VN') + ' đ';
+
+    const syncWalletInsufficientBanner = (orderTotal) => {
+        if (!walletInsufficientEl || !detailsWalletEl) return;
+        const unitPrice = Number(totalEl?.getAttribute('data-unit-price') || '0');
+        if (unitPrice <= 0) {
+            walletInsufficientEl.classList.add('d-none');
+            return;
+        }
+        const walletBalance = Number(detailsWalletEl.getAttribute('data-details-wallet-balance') || '0');
+        walletInsufficientEl.classList.toggle('d-none', walletBalance >= orderTotal);
+    };
 
     const updateTotal = (clampInput = false) => {
         if (!qtyInput || !totalEl) return;
@@ -136,12 +151,29 @@ document.addEventListener('DOMContentLoaded', () => {
             qtyInput.value = String(clamped);
         }
         const qtyForTotal = isPositiveInt ? Math.min(maxQty, parsed) : 0;
+        const orderTotal = Math.max(0, unitPrice * qtyForTotal);
         totalEl.textContent = !isPositiveInt
             ? 'Số lượng không hợp lệ'
             : unitPrice <= 0
                 ? 'Miễn phí'
-                : (unitPrice * qtyForTotal).toLocaleString('vi-VN') + ' đ';
+                : formatVndJs(orderTotal);
+        if (isPositiveInt) {
+            syncWalletInsufficientBanner(orderTotal);
+        }
     };
+
+    // 3b. Demo Wallet preset amount buttons (/Wallet page)
+    const topUpAmountInput = document.getElementById('topUpAmountInput');
+    document.querySelectorAll('[data-topup-preset]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            if (!topUpAmountInput) return;
+            const amount = btn.getAttribute('data-topup-preset');
+            if (amount) {
+                topUpAmountInput.value = amount;
+                topUpAmountInput.focus();
+            }
+        });
+    });
 
     document.querySelectorAll('[data-qty-step]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -447,12 +479,35 @@ document.addEventListener('DOMContentLoaded', () => {
             applyBookingStatusUpdate(bookingId, status);
         });
 
+        connection.on('WalletBalanceUpdated', (_userId, newBalance) => {
+            const numeric = Number(newBalance || 0);
+            const formatted = formatVndJs(numeric);
+
+            const headerWallet = document.getElementById('headerWalletBalance');
+            if (headerWallet) {
+                headerWallet.setAttribute('data-wallet-balance', String(numeric));
+                headerWallet.textContent = formatted;
+            }
+
+            const walletPageBalance = document.getElementById('walletPageBalance');
+            if (walletPageBalance) {
+                walletPageBalance.setAttribute('data-wallet-balance', String(numeric));
+                walletPageBalance.textContent = formatted;
+            }
+
+            if (detailsWalletEl) {
+                detailsWalletEl.setAttribute('data-details-wallet-balance', String(numeric));
+                detailsWalletEl.textContent = formatted;
+                updateTotal(false);
+            }
+        });
+
         connection.onreconnecting(() => setSignalRState(false, 'Đang nối lại', '#f59e0b'));
         connection.onreconnected(async () => {
             setSignalRState(true, 'Cập nhật trực tiếp', '#22c55e');
             const statusCard = document.getElementById('bookingStatusCard');
             const activeStatus = statusCard?.dataset.status;
-            if (statusCard && (activeStatus === 'Pending' || activeStatus === 'AwaitingPayment') && statusCard.dataset.bookingId) {
+            if (statusCard && activeStatus === 'Pending' && statusCard.dataset.bookingId) {
                 try {
                     const res = await fetch(`?handler=Json&id=${statusCard.dataset.bookingId}`, { cache: 'no-store' });
                     if (res.ok) {

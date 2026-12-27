@@ -1,17 +1,17 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 using Ticket.Shared.Contracts;
 using Ticket.Shared.Data;
 using Ticket.Shared.Entities;
 using Ticket.Shared.Messaging;
+using BookingEntity = Ticket.Shared.Entities.Booking;
 
 namespace Booking.Worker.Services;
 
 public enum BookingProcessOutcome
 {
     Confirmed,
-    AwaitingPayment,
     Rejected,
     DuplicateSkipped,
     AlreadyProcessed,
@@ -20,11 +20,10 @@ public enum BookingProcessOutcome
 
 public class BookingProcessor(
     IServiceScopeFactory scopeFactory,
-    ILogger<BookingProcessor> logger,
-    IOptions<PaymentOptions>? paymentOptions = null)
+    ILogger<BookingProcessor> logger)
 {
     private const string ConsumerName = "Booking.Worker";
-    private readonly PaymentOptions _paymentOptions = paymentOptions?.Value ?? new PaymentOptions();
+    private static readonly CultureInfo ViCulture = CultureInfo.GetCultureInfo("vi-VN");
 
     public async Task<BookingProcessOutcome> ProcessAsync(
         BookingRequestedEvent message,
@@ -62,10 +61,14 @@ public class BookingProcessor(
                     return BookingProcessOutcome.DuplicateSkipped;
                 }
 
-                var booking = await db.Bookings
-                    .FirstOrDefaultAsync(b => b.Id == message.BookingId, cancellationToken);
+                // Read untracked metadata before acquiring locks so Events -> Users -> Bookings lock order is strictly preserved.
+                var bookingMeta = await db.Bookings
+                    .AsNoTracking()
+                    .Where(b => b.Id == message.BookingId)
+                    .Select(b => new { b.Id, b.EventId, b.UserId, b.Status })
+                    .FirstOrDefaultAsync(cancellationToken);
 
-                if (booking is null)
+                if (bookingMeta is null)
                 {
                     if (transaction is not null)
                     {
@@ -81,7 +84,7 @@ public class BookingProcessor(
 
                 var now = DateTimeOffset.UtcNow;
 
-                if (booking.Status != BookingStatus.Pending)
+                if (bookingMeta.Status != BookingStatus.Pending)
                 {
                     await db.ProcessedMessages.AddAsync(new ProcessedMessage
                     {
@@ -98,15 +101,32 @@ public class BookingProcessor(
 
                     logger.LogInformation(
                         "Booking {BookingId} is already in status {Status}; marked MessageId {MessageId} processed (CorrelationId: {CorrelationId}).",
-                        booking.Id, booking.Status, message.MessageId, message.CorrelationId);
+                        bookingMeta.Id, bookingMeta.Status, message.MessageId, message.CorrelationId);
 
                     return BookingProcessOutcome.AlreadyProcessed;
                 }
 
                 BookingProcessOutcome outcome;
+                BookingEntity? booking;
+                decimal? updatedWalletBalance = null;
 
                 if (message.Quantity <= 0)
                 {
+                    booking = await LoadLockedBookingAsync(db, message.BookingId, cancellationToken);
+                    if (booking is null)
+                    {
+                        if (transaction is not null)
+                        {
+                            await transaction.RollbackAsync(cancellationToken);
+                        }
+                        return BookingProcessOutcome.BookingNotFound;
+                    }
+
+                    if (booking.Status != BookingStatus.Pending)
+                    {
+                        return await CompleteAlreadyProcessedAsync(db, transaction, message, booking.Status, now, cancellationToken);
+                    }
+
                     booking.Status = BookingStatus.Rejected;
                     booking.RejectionReason = "Số lượng vé yêu cầu không hợp lệ.";
                     booking.ProcessedAt = now;
@@ -114,7 +134,7 @@ public class BookingProcessor(
                 }
                 else
                 {
-                    // Atomically lock & deduct Events inventory first so concurrent workers serialize quota checks on the same event.
+                    // Lock Order Step 1: Events (atomic stock deduction & X lock on Events row)
                     var affectedRows = await db.Events
                         .Where(e =>
                             e.Id == message.EventId &&
@@ -130,66 +150,168 @@ public class BookingProcessor(
                         var evMeta = await db.Events
                             .AsNoTracking()
                             .Where(e => e.Id == message.EventId)
-                            .Select(e => new { e.MaxTicketsPerUser, e.Price })
-                            .FirstOrDefaultAsync(cancellationToken);
+                            .Select(e => new { e.MaxTicketsPerUser, e.Price, e.Title })
+                            .FirstAsync(cancellationToken);
 
-                        var maxPerUser = evMeta?.MaxTicketsPerUser ?? 0;
-                        var unitPrice = evMeta?.Price ?? 0m;
+                        var totalAmount = Math.Max(0m, evMeta.Price * message.Quantity);
 
-                        // Safeguard #2: quota must count Pending, AwaitingPayment, and Confirmed tickets together.
+                        // Safe under Events X lock: quota count on Pending + Confirmed for this event
                         var activeQty = await db.Bookings
                             .AsNoTracking()
                             .Where(b =>
                                 b.EventId == message.EventId &&
-                                b.UserId == booking.UserId &&
+                                b.UserId == bookingMeta.UserId &&
                                 BookingStatusRules.QuotaBlocking.Contains(b.Status) &&
-                                b.Id != booking.Id)
+                                b.Id != bookingMeta.Id)
                             .SumAsync(b => (int?)b.Quantity, cancellationToken) ?? 0;
 
-                        if (maxPerUser <= 0 || activeQty + message.Quantity > maxPerUser)
+                        if (evMeta.MaxTicketsPerUser <= 0 || activeQty + message.Quantity > evMeta.MaxTicketsPerUser)
                         {
-                            await db.Events
-                                .Where(e => e.Id == message.EventId)
-                                .ExecuteUpdateAsync(setters => setters.SetProperty(
-                                    e => e.AvailableTickets,
-                                    e => e.AvailableTickets + message.Quantity > e.TotalTickets
-                                        ? e.TotalTickets
-                                        : e.AvailableTickets + message.Quantity), cancellationToken);
+                            await RestoreEventStockAsync(db, message.EventId, message.Quantity, cancellationToken);
 
+                            // Lock Order Step 3: Bookings
+                            booking = await LoadLockedBookingAsync(db, message.BookingId, cancellationToken);
+                            if (booking is null)
+                            {
+                                if (transaction is not null)
+                                {
+                                    await transaction.RollbackAsync(cancellationToken);
+                                }
+                                return BookingProcessOutcome.BookingNotFound;
+                            }
+
+                            if (booking.Status != BookingStatus.Pending)
+                            {
+                                return await CompleteAlreadyProcessedAsync(db, transaction, message, booking.Status, now, cancellationToken);
+                            }
+
+                            booking.TotalAmount = totalAmount;
                             booking.Status = BookingStatus.Rejected;
-                            booking.RejectionReason = maxPerUser <= 0
+                            booking.RejectionReason = evMeta.MaxTicketsPerUser <= 0
                                 ? "Sự kiện hiện tạm khóa quyền đặt mới cho tài khoản khách."
-                                : $"Vượt giới hạn tối đa {maxPerUser} vé mỗi tài khoản cho sự kiện này (đã đặt/giữ {activeQty} vé).";
+                                : $"Vượt giới hạn tối đa {evMeta.MaxTicketsPerUser} vé mỗi tài khoản cho sự kiện này (đã đặt/giữ {activeQty} vé).";
                             booking.ProcessedAt = now;
                             outcome = BookingProcessOutcome.Rejected;
                         }
-                        else
+                        else if (totalAmount > 0m)
                         {
-                            booking.TotalAmount = Math.Max(0m, unitPrice * message.Quantity);
-                            booking.RejectionReason = null;
-                            booking.ProcessedAt = now;
+                            // Lock Order Step 2: Users (UPDLOCK before locking Bookings)
+                            var balanceBefore = await LockAndGetUserBalanceAsync(db, bookingMeta.UserId, cancellationToken);
 
-                            if (booking.TotalAmount <= 0m)
+                            // Lock Order Step 3: Bookings (verify booking wasn't cancelled while waiting for Events/Users locks)
+                            booking = await LoadLockedBookingAsync(db, message.BookingId, cancellationToken);
+                            if (booking is null)
                             {
-                                // Free event: skip QR payment and issue electronic tickets immediately.
-                                booking.Status = BookingStatus.Confirmed;
-                                booking.PaidAt = now;
+                                await RestoreEventStockAsync(db, message.EventId, message.Quantity, cancellationToken);
+                                if (transaction is not null)
+                                {
+                                    await transaction.RollbackAsync(cancellationToken);
+                                }
+                                return BookingProcessOutcome.BookingNotFound;
+                            }
 
-                                var passes = TicketPassFactory.CreateForBooking(
-                                    booking.Id, booking.EventId, booking.UserId, booking.Quantity, now);
-                                await db.TicketPasses.AddRangeAsync(passes, cancellationToken);
+                            if (booking.Status != BookingStatus.Pending)
+                            {
+                                await RestoreEventStockAsync(db, message.EventId, message.Quantity, cancellationToken);
+                                return await CompleteAlreadyProcessedAsync(db, transaction, message, booking.Status, now, cancellationToken);
+                            }
 
-                                outcome = BookingProcessOutcome.Confirmed;
+                            if (!balanceBefore.HasValue || balanceBefore.Value < totalAmount)
+                            {
+                                await RestoreEventStockAsync(db, message.EventId, message.Quantity, cancellationToken);
+
+                                var currentBalance = balanceBefore ?? 0m;
+                                booking.TotalAmount = totalAmount;
+                                booking.Status = BookingStatus.Rejected;
+                                booking.RejectionReason = !balanceBefore.HasValue
+                                    ? "Không tìm thấy thông tin số dư tài khoản."
+                                    : $"Số dư ví không đủ để thanh toán {FormatVnd(totalAmount)} (hiện có {FormatVnd(currentBalance)}). Vui lòng nạp thêm tiền.";
+                                booking.ProcessedAt = now;
+                                outcome = BookingProcessOutcome.Rejected;
                             }
                             else
                             {
-                                var holdMinutes = Math.Clamp(_paymentOptions.HoldMinutes, 1, 1440);
-                                booking.Status = BookingStatus.AwaitingPayment;
-                                booking.PaymentCode = await GenerateUniquePaymentCodeAsync(db, cancellationToken);
-                                booking.PaymentExpiresAt = now.AddMinutes(holdMinutes);
+                                var debitedRows = await db.Users
+                                    .Where(u => u.Id == booking.UserId && u.WalletBalance >= totalAmount)
+                                    .ExecuteUpdateAsync(setters => setters.SetProperty(
+                                        u => u.WalletBalance,
+                                        u => u.WalletBalance - totalAmount), cancellationToken);
 
-                                outcome = BookingProcessOutcome.AwaitingPayment;
+                                if (debitedRows == 0)
+                                {
+                                    await RestoreEventStockAsync(db, message.EventId, message.Quantity, cancellationToken);
+
+                                    booking.TotalAmount = totalAmount;
+                                    booking.Status = BookingStatus.Rejected;
+                                    booking.RejectionReason = $"Số dư ví không đủ để thanh toán {FormatVnd(totalAmount)}. Vui lòng nạp thêm tiền.";
+                                    booking.ProcessedAt = now;
+                                    outcome = BookingProcessOutcome.Rejected;
+                                }
+                                else
+                                {
+                                    var balanceAfter = balanceBefore.Value - totalAmount;
+                                    updatedWalletBalance = balanceAfter;
+
+                                    await db.WalletTransactions.AddAsync(new WalletTransaction
+                                    {
+                                        Id = Guid.NewGuid(),
+                                        UserId = booking.UserId,
+                                        BookingId = booking.Id,
+                                        TopUpCode = null,
+                                        Type = WalletTransactionType.Purchase,
+                                        Amount = totalAmount,
+                                        BalanceBefore = balanceBefore.Value,
+                                        BalanceAfter = balanceAfter,
+                                        Description = BuildPurchaseDescription(booking.Quantity, evMeta.Title),
+                                        CreatedAt = now
+                                    }, cancellationToken);
+
+                                    booking.TotalAmount = totalAmount;
+                                    booking.Status = BookingStatus.Confirmed;
+                                    booking.PaidAt = now;
+                                    booking.RejectionReason = null;
+                                    booking.ProcessedAt = now;
+
+                                    // Lock Order Step 4: TicketPasses
+                                    var passes = TicketPassFactory.CreateForBooking(
+                                        booking.Id, booking.EventId, booking.UserId, booking.Quantity, now);
+                                    await db.TicketPasses.AddRangeAsync(passes, cancellationToken);
+
+                                    outcome = BookingProcessOutcome.Confirmed;
+                                }
                             }
+                        }
+                        else
+                        {
+                            // Free event (Price <= 0): never debits wallet or creates WalletTransaction
+                            booking = await LoadLockedBookingAsync(db, message.BookingId, cancellationToken);
+                            if (booking is null)
+                            {
+                                await RestoreEventStockAsync(db, message.EventId, message.Quantity, cancellationToken);
+                                if (transaction is not null)
+                                {
+                                    await transaction.RollbackAsync(cancellationToken);
+                                }
+                                return BookingProcessOutcome.BookingNotFound;
+                            }
+
+                            if (booking.Status != BookingStatus.Pending)
+                            {
+                                await RestoreEventStockAsync(db, message.EventId, message.Quantity, cancellationToken);
+                                return await CompleteAlreadyProcessedAsync(db, transaction, message, booking.Status, now, cancellationToken);
+                            }
+
+                            booking.TotalAmount = 0m;
+                            booking.Status = BookingStatus.Confirmed;
+                            booking.PaidAt = now;
+                            booking.RejectionReason = null;
+                            booking.ProcessedAt = now;
+
+                            var passes = TicketPassFactory.CreateForBooking(
+                                booking.Id, booking.EventId, booking.UserId, booking.Quantity, now);
+                            await db.TicketPasses.AddRangeAsync(passes, cancellationToken);
+
+                            outcome = BookingProcessOutcome.Confirmed;
                         }
                     }
                     else
@@ -199,6 +321,21 @@ public class BookingProcessor(
                             .Where(e => e.Id == message.EventId)
                             .Select(e => new { e.IsOpen, e.MaxTicketsPerUser })
                             .FirstOrDefaultAsync(cancellationToken);
+
+                        booking = await LoadLockedBookingAsync(db, message.BookingId, cancellationToken);
+                        if (booking is null)
+                        {
+                            if (transaction is not null)
+                            {
+                                await transaction.RollbackAsync(cancellationToken);
+                            }
+                            return BookingProcessOutcome.BookingNotFound;
+                        }
+
+                        if (booking.Status != BookingStatus.Pending)
+                        {
+                            return await CompleteAlreadyProcessedAsync(db, transaction, message, booking.Status, now, cancellationToken);
+                        }
 
                         booking.Status = BookingStatus.Rejected;
                         booking.RejectionReason = evState is { IsOpen: false }
@@ -235,7 +372,8 @@ public class BookingProcessor(
                     AvailableTickets: eventSnapshot?.AvailableTickets ?? 0,
                     TotalTickets: eventSnapshot?.TotalTickets ?? 0,
                     CorrelationId: message.CorrelationId,
-                    OccurredAt: now);
+                    OccurredAt: now,
+                    WalletBalance: updatedWalletBalance);
 
                 await db.OutboxMessages.AddAsync(new OutboxMessage
                 {
@@ -253,8 +391,8 @@ public class BookingProcessor(
                 }
 
                 logger.LogInformation(
-                    "Processed Booking {BookingId} ({Quantity} ticket(s)) -> {Outcome} (PaymentCode: {PaymentCode}, CorrelationId: {CorrelationId}).",
-                    booking.Id, message.Quantity, outcome, booking.PaymentCode ?? "-", message.CorrelationId);
+                    "Processed Booking {BookingId} ({Quantity} ticket(s)) -> {Outcome} (CorrelationId: {CorrelationId}).",
+                    booking.Id, message.Quantity, outcome, message.CorrelationId);
 
                 return outcome;
             }
@@ -274,21 +412,91 @@ public class BookingProcessor(
         });
     }
 
-    private static async Task<string> GenerateUniquePaymentCodeAsync(TicketingDbContext db, CancellationToken ct)
+    private async Task<BookingProcessOutcome> CompleteAlreadyProcessedAsync(
+        TicketingDbContext db,
+        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction,
+        BookingRequestedEvent message,
+        BookingStatus currentStatus,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
     {
-        for (var attempt = 0; attempt < 8; attempt++)
+        await db.ProcessedMessages.AddAsync(new ProcessedMessage
         {
-            var code = QrCodeHelper.GeneratePaymentCode();
-            var exists = await db.Bookings.AsNoTracking().AnyAsync(b => b.PaymentCode == code, ct);
-            if (!exists)
-            {
-                return code;
-            }
+            MessageId = message.MessageId,
+            ConsumerName = ConsumerName,
+            ProcessedAt = now
+        }, cancellationToken);
+
+        await db.SaveChangesAsync(cancellationToken);
+        if (transaction is not null)
+        {
+            await transaction.CommitAsync(cancellationToken);
         }
 
-        // Fallback guarantees uniqueness even under extreme theoretical collision
-        return $"TN{Guid.NewGuid():N}"[..10].ToUpperInvariant();
+        logger.LogInformation(
+            "Booking {BookingId} is already in status {Status}; marked MessageId {MessageId} processed (CorrelationId: {CorrelationId}).",
+            message.BookingId, currentStatus, message.MessageId, message.CorrelationId);
+
+        return BookingProcessOutcome.AlreadyProcessed;
     }
+
+    private static async Task<BookingEntity?> LoadLockedBookingAsync(
+        TicketingDbContext db,
+        Guid bookingId,
+        CancellationToken cancellationToken)
+    {
+        if (db.Database.IsSqlServer())
+        {
+            return await db.Bookings
+                .FromSql($"SELECT * FROM [Bookings] WITH (UPDLOCK, ROWLOCK) WHERE [Id] = {bookingId}")
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
+        return await db.Bookings
+            .FirstOrDefaultAsync(b => b.Id == bookingId, cancellationToken);
+    }
+
+    private static async Task<decimal?> LockAndGetUserBalanceAsync(
+        TicketingDbContext db,
+        Guid userId,
+        CancellationToken cancellationToken)
+    {
+        if (db.Database.IsSqlServer())
+        {
+            return await db.Database
+                .SqlQuery<decimal?>($"SELECT CAST([WalletBalance] AS decimal(18,2)) AS [Value] FROM [Users] WITH (UPDLOCK, ROWLOCK) WHERE [Id] = {userId}")
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
+        return await db.Users
+            .AsNoTracking()
+            .Where(u => u.Id == userId)
+            .Select(u => (decimal?)u.WalletBalance)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    private static async Task RestoreEventStockAsync(
+        TicketingDbContext db,
+        Guid eventId,
+        int quantity,
+        CancellationToken cancellationToken)
+    {
+        await db.Events
+            .Where(e => e.Id == eventId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(
+                e => e.AvailableTickets,
+                e => e.AvailableTickets + quantity > e.TotalTickets
+                    ? e.TotalTickets
+                    : e.AvailableTickets + quantity), cancellationToken);
+    }
+
+    private static string BuildPurchaseDescription(int quantity, string eventTitle)
+    {
+        var desc = $"Thanh toán {quantity} vé sự kiện \"{eventTitle}\"";
+        return desc.Length <= 300 ? desc : desc[..300];
+    }
+
+    private static string FormatVnd(decimal amount) => string.Format(ViCulture, "{0:N0} đ", amount);
 
     private static bool IsPrimaryKeyViolation(DbUpdateException ex)
     {

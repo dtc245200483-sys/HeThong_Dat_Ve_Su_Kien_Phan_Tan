@@ -5,21 +5,17 @@ public enum BookingStatus
     Pending = 0,
     Confirmed = 1,
     Rejected = 2,
-    Cancelled = 3,
-    AwaitingPayment = 4,
-    Expired = 5,
-    RefundRequired = 6
+    Cancelled = 3
 }
 
 public static class BookingStatusRules
 {
     /// <summary>
-    /// All active statuses that count toward per-user event purchase quota (including held awaiting-payment bookings).
+    /// All active statuses that count toward per-user event purchase quota.
     /// </summary>
     public static readonly BookingStatus[] QuotaBlocking =
     [
         BookingStatus.Pending,
-        BookingStatus.AwaitingPayment,
         BookingStatus.Confirmed
     ];
 }

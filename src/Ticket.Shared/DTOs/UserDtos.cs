@@ -4,7 +4,8 @@ public record UserSummaryDto(
     Guid Id,
     string FullName,
     string Email,
-    string PhoneNumber
+    string PhoneNumber,
+    decimal WalletBalance = 0m
 );
 
 public record AdminUserDto(
@@ -16,7 +17,8 @@ public record AdminUserDto(
     bool IsLocked,
     DateTimeOffset? LockoutEnd,
     int BookingsCount,
-    DateTimeOffset CreatedAt
+    DateTimeOffset CreatedAt,
+    decimal WalletBalance = 0m
 );
 
 public record UpdateUserRoleRequest(string Role);

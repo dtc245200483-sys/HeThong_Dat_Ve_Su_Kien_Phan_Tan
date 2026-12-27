@@ -92,8 +92,5 @@ public record AdminDashboardDto(
     int ConfirmedBookings,
     int RejectedBookings,
     int CancelledBookings,
-    List<EventSalesStatDto> TopEvents,
-    int AwaitingPaymentBookings = 0,
-    int ExpiredBookings = 0,
-    int RefundRequiredBookings = 0
+    List<EventSalesStatDto> TopEvents
 );

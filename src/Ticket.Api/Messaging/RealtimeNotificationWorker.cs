@@ -148,6 +148,15 @@ public class RealtimeNotificationWorker(
                 evt.OccurredAt,
                 stoppingToken);
 
+            if (evt.WalletBalance.HasValue)
+            {
+                await hubContext.Clients.User(evt.UserId.ToString()).SendAsync(
+                    "WalletBalanceUpdated",
+                    evt.UserId,
+                    evt.WalletBalance.Value,
+                    stoppingToken);
+            }
+
             await hubContext.Clients.Group(TicketHub.AdminsGroup).SendAsync(
                 "BookingStatusUpdated",
                 evt.BookingId,

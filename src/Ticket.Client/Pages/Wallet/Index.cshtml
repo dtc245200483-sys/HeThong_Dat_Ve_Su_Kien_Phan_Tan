@@ -1,0 +1,330 @@
+@page
+@using Ticket.Client.Services
+@model Ticket.Client.Pages.Wallet.IndexModel
+@{
+    ViewData["Title"] = "Nạp tiền";
+    ViewData["ActiveNav"] = "Wallet";
+}
+
+<section class="et-page-header">
+    <div class="container">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div>
+                <h1 class="et-page-title mb-1">Nạp tiền</h1>
+                <p class="et-page-sub mb-0">
+                    Nạp tiền qua mã QR VietinBank để thanh toán vé sự kiện và nhận hoàn tiền tự động khi hủy vé.
+                </p>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <a class="btn btn-outline-primary px-3 py-2" asp-page="/Bookings/MyBookings">Vé của tôi</a>
+                <a class="btn btn-primary px-3 py-2" asp-page="/Index">Khám phá sự kiện &rarr;</a>
+            </div>
+        </div>
+    </div>
+</section>
+
+<div class="container py-4">
+    @if (!string.IsNullOrWhiteSpace(Model.ConnectionWarning))
+    {
+        <div class="et-alert et-alert-warning mb-4" role="alert">@Model.ConnectionWarning</div>
+    }
+    else if (Model.Wallet is not null)
+    {
+        var wallet = Model.Wallet;
+        var activeTopUp = Model.ActiveTopUp;
+        var presetAmounts = new decimal[] { 50_000m, 100_000m, 200_000m, 500_000m, 1_000_000m };
+
+        <!-- Balance Hero Card -->
+        <section class="et-wallet-hero mb-4 shadow-sm">
+            <div class="row g-3 align-items-center">
+                <div class="col-12">
+                    <div class="small text-white-50 text-uppercase fw-semibold mb-1">Số dư tài khoản hiện tại</div>
+                    <div class="display-5 fw-bold mb-1"
+                         id="walletPageBalance"
+                         data-wallet-balance="@wallet.Balance.ToString(System.Globalization.CultureInfo.InvariantCulture)">
+                        @UiFormatters.FormatVnd(wallet.Balance)
+                    </div>
+                    <div class="small text-white-50">
+                        Chủ tài khoản: <strong class="text-white">@wallet.FullName</strong> (@wallet.Email)
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <div class="row g-4 mb-4">
+            <!-- Create Top-up Form -->
+            <div class="col-lg-5">
+                <div class="et-surface p-4 h-100">
+                    <h2 class="h5 fw-bold mb-1">Tạo yêu cầu nạp tiền</h2>
+                    <p class="small text-secondary mb-3">Chọn mệnh giá gợi ý hoặc nhập số tiền cần nạp (tối đa 50.000.000 đ/lần).</p>
+
+                    <div class="d-flex flex-wrap gap-2 mb-3">
+                        @foreach (var amt in presetAmounts)
+                        {
+                            <button type="button"
+                                    class="btn btn-outline-primary btn-sm"
+                                    data-topup-preset="@amt.ToString("0", System.Globalization.CultureInfo.InvariantCulture)">
+                                +@UiFormatters.FormatVnd(amt)
+                            </button>
+                        }
+                    </div>
+
+                    <form method="post" asp-page-handler="CreateTopUp" id="walletCreateTopUpForm">
+                        <div class="mb-3">
+                            <label class="form-label" for="topUpAmountInput">Số tiền nạp (VNĐ)</label>
+                            <input id="topUpAmountInput"
+                                   asp-for="Amount"
+                                   type="number"
+                                   min="1000"
+                                   max="50000000"
+                                   step="1000"
+                                   required
+                                   class="form-control form-control-lg fw-bold" />
+                            <div class="form-text">Mỗi mã nạp chỉ sử dụng một lần duy nhất.</div>
+                        </div>
+                        <div class="d-grid">
+                            <button type="submit" class="btn btn-primary py-2 fw-semibold" id="createTopUpBtn">
+                                Tạo mã QR chuyển khoản
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <!-- Active QR Box -->
+            <div class="col-lg-7">
+                <div class="et-surface p-4 h-100 d-flex flex-column" id="walletQrPanel">
+                    <h2 class="h5 fw-bold mb-1">Thông tin chuyển khoản QR</h2>
+                    <p class="small text-secondary mb-3">Quét mã VietQR VietinBank bằng ứng dụng ngân hàng hoặc bấm xác nhận chuyển khoản bên dưới.</p>
+
+                    @if (activeTopUp is null)
+                    {
+                        <div class="et-info-tile h-auto flex-grow-1 d-flex flex-column justify-content-center text-center py-4" id="walletNoPendingBox">
+                            <div class="fw-semibold text-dark mb-1">Chưa có mã nạp đang chờ thanh toán</div>
+                            <div class="small text-secondary">Hãy chọn số tiền ở cột bên trái và bấm “Tạo mã QR chuyển khoản”.</div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="et-qr-demo-box">
+                            <div class="row g-3 align-items-center">
+                                <div class="col-sm-5 text-center">
+                                    @if (!string.IsNullOrWhiteSpace(activeTopUp.QrSvgDataUri))
+                                    {
+                                        <img src="@activeTopUp.QrSvgDataUri"
+                                             alt="Mã VietQR @activeTopUp.BankShortName @activeTopUp.AccountNumber"
+                                             class="et-qr-demo-img mb-2" />
+                                    }
+                                    <div class="small fw-semibold text-dark">@activeTopUp.BankShortName</div>
+                                    <div class="small text-muted mono-id">STK: @activeTopUp.AccountNumber</div>
+                                </div>
+
+                                <div class="col-sm-7">
+                                    <div class="d-flex justify-content-between align-items-center mb-2">
+                                        <span class="small text-muted">Trạng thái giao dịch</span>
+                                        <span class="@UiFormatters.GetTopUpStatusBadgeClass(activeTopUp.Status)">
+                                            @UiFormatters.GetTopUpStatusLabel(activeTopUp.Status)
+                                        </span>
+                                    </div>
+
+                                    <div class="et-info-tile h-auto mb-2 py-2 px-3">
+                                        <div class="et-info-label">Số tiền nạp</div>
+                                        <div class="fs-5 fw-bold text-primary">@UiFormatters.FormatVnd(activeTopUp.Amount)</div>
+                                    </div>
+
+                                    <div class="et-info-tile h-auto mb-2 py-2 px-3">
+                                        <div class="et-info-label">Ngân hàng &amp; Số tài khoản</div>
+                                        <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
+                                            <span class="fw-semibold text-dark">@activeTopUp.BankShortName · <span class="mono-id">@activeTopUp.AccountNumber</span></span>
+                                            <button type="button" class="et-copy-btn" data-copy-text="@activeTopUp.AccountNumber">Chép STK</button>
+                                        </div>
+                                        <div class="et-info-label mt-2">Nội dung chuyển khoản</div>
+                                        <div class="d-flex align-items-center justify-content-between gap-2">
+                                            <span class="fw-bold mono-id text-dark" id="activeTopUpCode">@activeTopUp.TopUpCode</span>
+                                            <button type="button" class="et-copy-btn" data-copy-text="@activeTopUp.TopUpCode">Chép mã</button>
+                                        </div>
+                                    </div>
+
+                                    @if (activeTopUp.Status == "Pending")
+                                    {
+                                        <div class="d-grid gap-2 mt-3">
+                                            @if (wallet.IsDemoTopUpEnabled)
+                                            {
+                                                <form method="post" asp-page-handler="SimulateTopUp" class="d-grid">
+                                                    <input type="hidden" name="topUpId" value="@activeTopUp.Id" />
+                                                    <button type="submit"
+                                                            class="btn btn-success fw-semibold py-2"
+                                                            id="simulateTopUpBtn">
+                                                        Giả lập đã chuyển khoản (+@UiFormatters.FormatVnd(activeTopUp.Amount))
+                                                    </button>
+                                                </form>
+                                            }
+                                            else
+                                            {
+                                                <div class="et-alert et-alert-warning mb-0 small">
+                                                    Chức năng xác nhận nhanh hiện đang tắt trên hệ thống.
+                                                </div>
+                                            }
+                                            <form method="post" asp-page-handler="CancelTopUp" class="d-grid"
+                                                  data-confirm-message="Xác nhận hủy yêu cầu nạp tiền @activeTopUp.TopUpCode (@UiFormatters.FormatVnd(activeTopUp.Amount))?"
+                                                  data-confirm-ok="Xác nhận hủy nạp"
+                                                  data-confirm-variant="danger">
+                                                <input type="hidden" name="topUpId" value="@activeTopUp.Id" />
+                                                <button type="submit"
+                                                        class="btn btn-outline-danger btn-sm fw-semibold"
+                                                        id="cancelTopUpBtn">
+                                                    Hủy yêu cầu nạp
+                                                </button>
+                                            </form>
+                                        </div>
+                                    }
+                                    else if (activeTopUp.Status == "Cancelled")
+                                    {
+                                        <div class="et-alert et-alert-warning mt-2 mb-0 small">
+                                            Yêu cầu nạp tiền <strong>@activeTopUp.TopUpCode</strong> đã được hủy. Bạn có thể tạo mã nạp mới bên cạnh.
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <div class="et-alert et-alert-success mt-2 mb-0 small">
+                                            Mã <strong>@activeTopUp.TopUpCode</strong> đã được cộng tiền lúc
+                                            @($"{UiFormatters.ToVietnamTime(activeTopUp.CompletedAt ?? activeTopUp.CreatedAt):HH:mm:ss dd/MM/yyyy}").
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+
+        <!-- Wallet Transactions History -->
+        <section class="et-surface p-4 mb-4" id="walletTransactionsSection">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <div>
+                    <h2 class="h5 fw-bold mb-0">Lịch sử giao dịch (@wallet.Transactions.Count)</h2>
+                    <div class="small text-secondary">Mọi giao dịch nạp tiền, thanh toán vé và hoàn tiền hủy vé đều được lưu lại đầy đủ.</div>
+                </div>
+            </div>
+
+            @if (wallet.Transactions.Count == 0)
+            {
+                <div class="text-muted text-center py-4">Chưa có giao dịch nào. Hãy tạo mã nạp tiền ở trên để bắt đầu.</div>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0 small">
+                        <thead class="table-light text-uppercase text-muted">
+                            <tr>
+                                <th>Thời gian (VN)</th>
+                                <th>Loại GD</th>
+                                <th>Số tiền</th>
+                                <th>Số dư trước &rarr; sau</th>
+                                <th>Mã tham chiếu</th>
+                                <th>Diễn giải</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var tx in wallet.Transactions)
+                            {
+                                var isDebit = tx.Type == "Purchase";
+                                <tr>
+                                    <td class="text-nowrap">@($"{UiFormatters.ToVietnamTime(tx.CreatedAt):dd/MM/yyyy HH:mm:ss}")</td>
+                                    <td>
+                                        <span class="@UiFormatters.GetWalletTxBadgeClass(tx.Type)">
+                                            @UiFormatters.GetWalletTxTypeLabel(tx.Type)
+                                        </span>
+                                    </td>
+                                    <td class="fw-bold @(isDebit ? "text-danger" : "text-success") text-nowrap">
+                                        @(isDebit ? "-" : "+")@UiFormatters.FormatVnd(tx.Amount)
+                                    </td>
+                                    <td class="text-nowrap">
+                                        @UiFormatters.FormatVnd(tx.BalanceBefore) &rarr; <strong>@UiFormatters.FormatVnd(tx.BalanceAfter)</strong>
+                                    </td>
+                                    <td class="font-monospace">
+                                        @if (!string.IsNullOrWhiteSpace(tx.TopUpCode))
+                                        {
+                                            <span>@tx.TopUpCode</span>
+                                        }
+                                        else if (tx.BookingId.HasValue)
+                                        {
+                                            <a asp-page="/Bookings/Status" asp-route-id="@tx.BookingId.Value">
+                                                #@UiFormatters.ShortId(tx.BookingId.Value.ToString(), 8)
+                                            </a>
+                                        }
+                                        else
+                                        {
+                                            <span>—</span>
+                                        }
+                                    </td>
+                                    <td>@tx.Description</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </section>
+
+        <!-- Recent Top-up Requests -->
+        @if (wallet.TopUps.Count > 0)
+        {
+            <section class="et-surface p-4" id="walletTopUpHistorySection">
+                <h2 class="h6 fw-bold mb-3">Yêu cầu nạp tiền gần đây (@wallet.TopUps.Count)</h2>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0 small">
+                        <thead class="table-light text-uppercase text-muted">
+                            <tr>
+                                <th>Mã nạp</th>
+                                <th>Số tiền</th>
+                                <th>Trạng thái</th>
+                                <th>Tạo lúc</th>
+                                <th class="text-end">Thao tác</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in wallet.TopUps)
+                            {
+                                <tr>
+                                    <td class="fw-semibold font-monospace">@item.TopUpCode</td>
+                                    <td class="fw-semibold">@UiFormatters.FormatVnd(item.Amount)</td>
+                                    <td>
+                                        <span class="@UiFormatters.GetTopUpStatusBadgeClass(item.Status)">
+                                            @UiFormatters.GetTopUpStatusLabel(item.Status)
+                                        </span>
+                                    </td>
+                                    <td class="text-nowrap">@($"{UiFormatters.ToVietnamTime(item.CreatedAt):dd/MM/yyyy HH:mm:ss}")</td>
+                                    <td class="text-end text-nowrap">
+                                        <div class="d-inline-flex gap-1">
+                                            <a class="btn btn-outline-primary btn-sm"
+                                               asp-page="/Wallet/Index"
+                                               asp-route-topUpId="@item.Id">
+                                                @(item.Status == "Pending" ? "Mở QR / Nạp" : "Xem")
+                                            </a>
+                                            @if (item.Status == "Pending")
+                                            {
+                                                <form method="post" asp-page-handler="CancelTopUp" class="d-inline"
+                                                      data-confirm-message="Xác nhận hủy yêu cầu nạp tiền @item.TopUpCode (@UiFormatters.FormatVnd(item.Amount))?"
+                                                      data-confirm-ok="Xác nhận hủy nạp"
+                                                      data-confirm-variant="danger">
+                                                    <input type="hidden" name="topUpId" value="@item.Id" />
+                                                    <button type="submit"
+                                                            class="btn btn-outline-danger btn-sm"
+                                                            data-cancel-topup-row="@item.TopUpCode">
+                                                        Hủy
+                                                    </button>
+                                                </form>
+                                            }
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        }
+    }
+</div>

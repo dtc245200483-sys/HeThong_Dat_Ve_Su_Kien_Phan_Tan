@@ -58,7 +58,8 @@ public class StressConcurrencyTests
                     {
                         Id = userId,
                         FullName = $"Stress User {i}",
-                        Email = $"stress-{i}@test.local"
+                        Email = $"stress-{i}@test.local",
+                        WalletBalance = 1_000_000m
                     });
 
                     db.Bookings.Add(new BookingEntity
@@ -94,7 +95,7 @@ public class StressConcurrencyTests
 
             var outcomes = await Task.WhenAll(tasks);
 
-            Assert.Equal(availableTickets, outcomes.Count(o => o == BookingProcessOutcome.AwaitingPayment));
+            Assert.Equal(availableTickets, outcomes.Count(o => o == BookingProcessOutcome.Confirmed));
             Assert.Equal(totalRequests - availableTickets, outcomes.Count(o => o == BookingProcessOutcome.Rejected));
 
             using (var scope = services.CreateScope())
@@ -103,13 +104,17 @@ public class StressConcurrencyTests
                 var ev = await db.Events.FirstAsync(e => e.Id == eventId);
                 Assert.Equal(0, ev.AvailableTickets);
 
-                var awaitingDb = await db.Bookings.CountAsync(b => b.EventId == eventId && b.Status == BookingStatus.AwaitingPayment);
+                var confirmedDb = await db.Bookings.CountAsync(b => b.EventId == eventId && b.Status == BookingStatus.Confirmed);
                 var rejectedDb = await db.Bookings.CountAsync(b => b.EventId == eventId && b.Status == BookingStatus.Rejected);
                 var outcomeEvents = await db.OutboxMessages.CountAsync(m => m.EventType == nameof(BookingOutcomeEvent));
+                var purchases = await db.WalletTransactions.CountAsync(t => t.Type == WalletTransactionType.Purchase);
+                var negativeWallets = await db.Users.CountAsync(u => u.WalletBalance < 0m);
 
-                Assert.Equal(availableTickets, awaitingDb);
+                Assert.Equal(availableTickets, confirmedDb);
                 Assert.Equal(totalRequests - availableTickets, rejectedDb);
                 Assert.Equal(totalRequests, outcomeEvents);
+                Assert.Equal(availableTickets, purchases);
+                Assert.Equal(0, negativeWallets);
             }
         }
         finally

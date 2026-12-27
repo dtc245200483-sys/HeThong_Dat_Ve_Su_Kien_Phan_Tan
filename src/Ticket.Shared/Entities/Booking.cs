@@ -22,11 +22,6 @@ public class Booking
 
     public decimal TotalAmount { get; set; }
 
-    [MaxLength(16)]
-    public string? PaymentCode { get; set; }
-
-    public DateTimeOffset? PaymentExpiresAt { get; set; }
-
     public DateTimeOffset? PaidAt { get; set; }
 
     public DateTimeOffset RequestedAt { get; set; } = DateTimeOffset.UtcNow;
@@ -41,7 +36,7 @@ public class Booking
 
     public User? User { get; set; }
 
-    public ICollection<PaymentTransaction> PaymentTransactions { get; set; } = [];
+    public ICollection<WalletTransaction> WalletTransactions { get; set; } = [];
 
     public ICollection<TicketPass> TicketPasses { get; set; } = [];
 }

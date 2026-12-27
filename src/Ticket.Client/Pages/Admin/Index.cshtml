@@ -66,7 +66,7 @@
                 <div class="et-admin-kpi">
                     <div class="et-admin-kpi-label">Tổng đơn đặt vé</div>
                     <div class="et-admin-kpi-val">@dash.TotalBookings</div>
-                    <div class="et-admin-kpi-sub">@dash.AwaitingPaymentBookings chờ QR · @dash.RefundRequiredBookings hoàn tiền</div>
+                    <div class="et-admin-kpi-sub">@dash.PendingBookings đang chờ · @dash.RejectedBookings từ chối · @dash.CancelledBookings đã hủy</div>
                 </div>
             </div>
         </section>
@@ -82,10 +82,7 @@
                         var statusBars = new (string Label, int Count, string Color)[]
                         {
                             ("Đã xác nhận (Confirmed)", dash.ConfirmedBookings, "#16a34a"),
-                            ("Chờ thanh toán QR (AwaitingPayment)", dash.AwaitingPaymentBookings, "#2563eb"),
-                            ("Đang giữ vé (Pending)", dash.PendingBookings, "#d97706"),
-                            ("Cần hoàn tiền (RefundRequired)", dash.RefundRequiredBookings, "#7e22ce"),
-                            ("Hết hạn giữ vé (Expired)", dash.ExpiredBookings, "#ef4444"),
+                            ("Đang xử lý (Pending)", dash.PendingBookings, "#d97706"),
                             ("Bị từ chối (Rejected)", dash.RejectedBookings, "#dc2626"),
                             ("Đã hủy (Cancelled)", dash.CancelledBookings, "#64748b")
                         };
@@ -147,159 +144,6 @@
             </div>
         </section>
     }
-
-    <!-- 2b. Gate QR Check-in & Refund Reconciliation -->
-    <section class="row g-4 mb-4">
-        <div class="col-lg-5" id="adminCheckInSection">
-            <div class="et-surface p-4 h-100">
-                <div class="d-flex justify-content-between align-items-start gap-2 mb-3">
-                    <div>
-                        <h2 class="h5 fw-bold mb-1">Soát vé QR vào cổng</h2>
-                        <div class="small text-muted">Mỗi mã vé điện tử <code>TK-...</code> chỉ quét hợp lệ đúng 1 lần</div>
-                    </div>
-                    <button type="button" class="btn btn-outline-primary btn-sm text-nowrap" id="adminScanCameraBtn">
-                        Quét Camera
-                    </button>
-                </div>
-
-                <form method="post" asp-page-handler="CheckInTicket" id="adminCheckInForm" class="row g-2 align-items-end mb-3">
-                    <input type="hidden" name="EventSearch" value="@Model.EventSearch" />
-                    <input type="hidden" name="BookingStatus" value="@Model.BookingStatus" />
-                    <input type="hidden" name="BookingEventId" value="@Model.BookingEventId" />
-                    <input type="hidden" name="BookingSearch" value="@Model.BookingSearch" />
-                    <div class="col-8">
-                        <label class="form-label small fw-semibold" for="checkInCodeInput">Mã vé điện tử QR</label>
-                        <input id="checkInCodeInput" name="CheckInCode" value="@Model.CheckInCode"
-                               class="form-control mono-id" required maxlength="32"
-                               placeholder="Nhập hoặc quét mã TK-..." />
-                    </div>
-                    <div class="col-4 d-grid">
-                        <button type="submit" class="btn btn-primary fw-semibold" id="adminCheckInSubmitBtn">Soát vé</button>
-                    </div>
-                </form>
-
-                <div id="adminCameraBox" class="d-none border rounded-3 p-2 mb-3 bg-dark text-white text-center">
-                    <video id="adminCameraVideo" playsinline muted class="w-100 rounded" style="max-height: 210px; object-fit: cover;"></video>
-                    <div class="d-flex justify-content-between align-items-center mt-2 small px-1">
-                        <span id="adminCameraStatus">Đưa mã QR vé vào khung hình...</span>
-                        <button type="button" class="btn btn-sm btn-outline-light" id="adminStopCameraBtn">Đóng camera</button>
-                    </div>
-                </div>
-
-                @if (TempData["CheckInSuccess"] is string okCheckIn && !string.IsNullOrWhiteSpace(okCheckIn))
-                {
-                    <div class="et-alert et-alert-success small mb-0" id="adminCheckInSuccessBox">@okCheckIn</div>
-                }
-                else if (TempData["CheckInError"] is string errCheckIn && !string.IsNullOrWhiteSpace(errCheckIn))
-                {
-                    <div class="et-alert et-alert-danger small mb-0" id="adminCheckInErrorBox">@errCheckIn</div>
-                }
-                else
-                {
-                    <div class="small text-secondary bg-light border rounded-3 p-3">
-                        Nhập mã <code>TK-...</code> từ màn hình vé điện tử của khách để kiểm tra. Nếu quét lại lần thứ 2, hệ thống tự chặn và báo giờ đã vào cổng.
-                    </div>
-                }
-            </div>
-        </div>
-
-        <div class="col-lg-7" id="adminRefundIssuesSection">
-            <div class="et-surface p-4 h-100">
-                <div class="d-flex justify-content-between align-items-center gap-2 mb-3">
-                    <div>
-                        <h2 class="h5 fw-bold mb-1">
-                            Cần hoàn tiền &amp; Giao dịch lệch (@Model.PaymentIssues.Count)
-                        </h2>
-                        <div class="small text-muted">
-                            Chuyển thiếu/dư tiền, chuyển sau khi hết hạn 5 phút hoặc hủy đơn đã thanh toán
-                        </div>
-                    </div>
-                    @if (Model.PaymentIssues.Count == 0)
-                    {
-                        <span class="et-status-pill et-status-confirmed">Không có tồn đọng</span>
-                    }
-                    else
-                    {
-                        <span class="et-status-pill et-status-refund">@Model.PaymentIssues.Count cần xử lý</span>
-                    }
-                </div>
-
-                @if (Model.PaymentIssues.Count == 0)
-                {
-                    <div class="text-muted small py-3">
-                        Chưa có đơn hàng nào cần đối soát hoàn tiền.
-                    </div>
-                }
-                else
-                {
-                    <div class="table-responsive">
-                        <table class="table table-sm table-hover align-middle mb-0 small">
-                            <thead class="table-light text-muted">
-                                <tr>
-                                    <th>Mã CK / Khách</th>
-                                    <th>Sự kiện &amp; Số tiền</th>
-                                    <th>Lý do phát sinh</th>
-                                    <th class="text-end">Xử lý</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach (var issue in Model.PaymentIssues)
-                                {
-                                    var paymentTx = issue.Transactions?.FirstOrDefault(t => t.Outcome != "RefundAccountInfo");
-                                    var refundInfoTx = issue.Transactions?.FirstOrDefault(t => t.Outcome == "RefundAccountInfo");
-                                    <tr>
-                                        <td>
-                                            <div class="mono-id fw-bold text-primary">@(issue.PaymentCode ?? UiFormatters.ShortId(issue.Id.ToString(), 8))</div>
-                                            <div class="fw-semibold">@issue.UserFullName</div>
-                                            <div class="text-muted">@issue.UserEmail</div>
-                                        </td>
-                                        <td>
-                                            <div class="fw-semibold" style="max-width: 170px;">@issue.EventTitle</div>
-                                            <div>Cần: <strong>@IndexModel.FormatVndExact(issue.TotalAmount)</strong></div>
-                                            @if (paymentTx is not null)
-                                            {
-                                                <div class="text-danger">Nhận: <strong>@IndexModel.FormatVndExact(paymentTx.PaidAmount)</strong> (@UiFormatters.GetPaymentOutcomeLabel(paymentTx.Outcome))</div>
-                                            }
-                                        </td>
-                                        <td style="min-width: 210px;">
-                                            <div class="text-danger">@(issue.RejectionReason ?? paymentTx?.Note ?? "Cần đối soát hoàn tiền")</div>
-                                            @if (refundInfoTx is not null)
-                                            {
-                                                <div class="mt-1 px-2 py-1 rounded bg-info-subtle text-dark border border-info-subtle small">
-                                                    <strong>Khách gửi STK:</strong> @refundInfoTx.Note
-                                                </div>
-                                            }
-                                        </td>
-                                        <td class="text-end text-nowrap">
-                                            <div class="d-flex flex-column gap-1 align-items-end">
-                                                <form method="post" asp-page-handler="ResolveRefund" class="w-100"
-                                                      data-confirm-message="Xác nhận đã kiểm tra đối soát / hoàn tiền xong cho đơn của '@issue.UserEmail'?"
-                                                      data-confirm-ok="Xác nhận đã hoàn tiền"
-                                                      data-confirm-variant="primary">
-                                                    <input type="hidden" name="id" value="@issue.Id" />
-                                                    <input type="hidden" name="resolvedNote" value="Admin đã đối soát hoàn tiền xong" />
-                                                    <input type="hidden" name="EventSearch" value="@Model.EventSearch" />
-                                                    <input type="hidden" name="BookingStatus" value="@Model.BookingStatus" />
-                                                    <input type="hidden" name="BookingEventId" value="@Model.BookingEventId" />
-                                                    <input type="hidden" name="BookingSearch" value="@Model.BookingSearch" />
-                                                    <button type="submit" class="btn btn-sm btn-outline-primary w-100" data-resolve-refund-btn="@issue.Id">
-                                                        Đã hoàn tiền
-                                                    </button>
-                                                </form>
-                                                <a class="btn btn-sm btn-outline-secondary w-100"
-                                                   asp-page="/Bookings/Status"
-                                                   asp-route-id="@issue.Id">Chi tiết</a>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </div>
-                }
-            </div>
-        </div>
-    </section>
 
     <!-- 3. Event Management Table & Controls -->
     <section class="et-surface p-4 mb-4" id="adminEventsSection">
@@ -479,10 +323,7 @@
                 <select id="bookingStatusSelect" name="bookingStatus" class="form-select form-select-sm">
                     <option value="">Tất cả trạng thái</option>
                     <option value="Confirmed" selected="@(Model.BookingStatus == "Confirmed")">Đã xác nhận</option>
-                    <option value="AwaitingPayment" selected="@(Model.BookingStatus == "AwaitingPayment")">Chờ thanh toán QR</option>
-                    <option value="Pending" selected="@(Model.BookingStatus == "Pending")">Đang giữ vé (Pending)</option>
-                    <option value="RefundRequired" selected="@(Model.BookingStatus == "RefundRequired")">Cần hoàn tiền</option>
-                    <option value="Expired" selected="@(Model.BookingStatus == "Expired")">Hết hạn giữ vé</option>
+                    <option value="Pending" selected="@(Model.BookingStatus == "Pending")">Đang chờ xử lý (Pending)</option>
                     <option value="Rejected" selected="@(Model.BookingStatus == "Rejected")">Bị từ chối</option>
                     <option value="Cancelled" selected="@(Model.BookingStatus == "Cancelled")">Đã hủy</option>
                 </select>
@@ -533,10 +374,6 @@
                             <tr>
                                 <td>
                                     <div class="font-monospace fw-semibold">@UiFormatters.ShortId(b.Id.ToString(), 8)</div>
-                                    @if (!string.IsNullOrWhiteSpace(b.PaymentCode))
-                                    {
-                                        <div class="text-primary font-monospace fw-semibold">CK: @b.PaymentCode</div>
-                                    }
                                     <div class="text-muted font-monospace">@UiFormatters.ShortId(b.CorrelationId, 10)</div>
                                 </td>
                                 <td>
@@ -672,6 +509,177 @@
             </div>
         }
     </section>
+
+    <!-- 6. Admin Wallet Overview & Transaction Ledger -->
+    <section class="et-surface p-4 mt-4" id="adminWalletsSection">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+            <div>
+                <h2 class="h5 fw-bold mb-0">Quản lý Nạp tiền &amp; Số dư tài khoản</h2>
+                <div class="small text-muted">Admin xem toàn bộ số dư người dùng và lịch sử giao dịch Nạp tiền / Mua vé / Hoàn tiền.</div>
+            </div>
+            <div class="d-flex flex-wrap gap-2 small">
+                <span class="badge bg-light text-dark border px-3 py-2">
+                    Tổng số dư: <strong>@IndexModel.FormatVndExact(Model.Wallets.Sum(w => w.WalletBalance))</strong>
+                </span>
+                <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2">
+                    Tổng tiền đã nạp: <strong>@IndexModel.FormatVndExact(Model.Wallets.Sum(w => w.TotalTopUp))</strong>
+                </span>
+                <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-3 py-2">
+                    Đã chi mua vé: <strong>@IndexModel.FormatVndExact(Model.Wallets.Sum(w => w.TotalSpent))</strong>
+                </span>
+                <span class="badge bg-info-subtle text-dark border border-info-subtle px-3 py-2">
+                    Đã hoàn tiền: <strong>@IndexModel.FormatVndExact(Model.Wallets.Sum(w => w.TotalRefunded))</strong>
+                </span>
+            </div>
+        </div>
+
+        @if (Model.Wallets.Count > 0)
+        {
+            <div class="table-responsive mb-4">
+                <table class="table table-hover table-sm align-middle mb-0 small">
+                    <thead class="table-light text-uppercase text-muted">
+                        <tr>
+                            <th>Tài khoản</th>
+                            <th>Vai trò</th>
+                            <th class="text-end">Số dư hiện tại</th>
+                            <th class="text-end">Tổng đã nạp</th>
+                            <th class="text-end">Tổng mua vé</th>
+                            <th class="text-end">Tổng hoàn tiền</th>
+                            <th class="text-end">Chi tiết</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var w in Model.Wallets)
+                        {
+                            <tr>
+                                <td>
+                                    <div class="fw-semibold text-dark">@w.FullName</div>
+                                    <div class="text-muted">@w.Email</div>
+                                </td>
+                                <td><span class="badge @(w.Role == "Admin" ? "bg-dark" : "bg-primary")">@w.Role</span></td>
+                                <td class="text-end fw-bold text-success">@IndexModel.FormatVndExact(w.WalletBalance)</td>
+                                <td class="text-end">@IndexModel.FormatVndExact(w.TotalTopUp)</td>
+                                <td class="text-end">@IndexModel.FormatVndExact(w.TotalSpent)</td>
+                                <td class="text-end">@IndexModel.FormatVndExact(w.TotalRefunded)</td>
+                                <td class="text-end">
+                                    <a class="btn btn-outline-primary btn-sm"
+                                       asp-page="/Admin/Index"
+                                       asp-route-WalletUserId="@w.UserId"
+                                       asp-fragment="adminWalletTxTable">Xem GD</a>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+
+        <div class="border-top pt-3" id="adminWalletTxTable">
+            <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3">
+                <h3 class="h6 fw-bold mb-0">Nhật ký giao dịch ví (@Model.WalletTransactions.Count)</h3>
+                <form method="get" class="row g-2 align-items-center">
+                    <input type="hidden" name="EventSearch" value="@Model.EventSearch" />
+                    <input type="hidden" name="BookingStatus" value="@Model.BookingStatus" />
+                    <input type="hidden" name="BookingEventId" value="@Model.BookingEventId" />
+                    <input type="hidden" name="BookingSearch" value="@Model.BookingSearch" />
+                    <div class="col-auto">
+                        <select name="WalletUserId" class="form-select form-select-sm" aria-label="Lọc theo người dùng ví">
+                            <option value="">Tất cả tài khoản</option>
+                            @foreach (var w in Model.Wallets)
+                            {
+                                <option value="@w.UserId" selected="@(Model.WalletUserId == w.UserId)">@w.FullName (@w.Email)</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="col-auto">
+                        <select name="WalletTxType" class="form-select form-select-sm" aria-label="Lọc loại giao dịch ví">
+                            <option value="">Tất cả loại GD</option>
+                            <option value="TopUp" selected="@(Model.WalletTxType == "TopUp")">Nạp tiền ví</option>
+                            <option value="Purchase" selected="@(Model.WalletTxType == "Purchase")">Thanh toán vé</option>
+                            <option value="Refund" selected="@(Model.WalletTxType == "Refund")">Hoàn tiền hủy vé</option>
+                        </select>
+                    </div>
+                    <div class="col-auto">
+                        <input type="search" name="WalletSearch" value="@Model.WalletSearch"
+                               class="form-control form-control-sm" placeholder="Mã nạp, mã đơn, diễn giải..." />
+                    </div>
+                    <div class="col-auto">
+                        <button type="submit" class="btn btn-sm btn-primary">Lọc</button>
+                    </div>
+                    @if (Model.WalletUserId.HasValue || !string.IsNullOrWhiteSpace(Model.WalletTxType) || !string.IsNullOrWhiteSpace(Model.WalletSearch))
+                    {
+                        <div class="col-auto">
+                            <a class="btn btn-sm btn-outline-secondary" asp-page="/Admin/Index" asp-fragment="adminWalletTxTable">Xóa lọc</a>
+                        </div>
+                    }
+                </form>
+            </div>
+
+            @if (Model.WalletTransactions.Count == 0)
+            {
+                <div class="text-muted py-3 text-center small">Không có giao dịch ví nào khớp bộ lọc hiện tại.</div>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table table-hover table-sm align-middle mb-0 small">
+                        <thead class="table-light text-uppercase text-muted">
+                            <tr>
+                                <th>Thời gian</th>
+                                <th>Tài khoản</th>
+                                <th>Loại GD</th>
+                                <th>Số tiền</th>
+                                <th>Biến động số dư</th>
+                                <th>Mã GD / Đơn</th>
+                                <th>Diễn giải</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var tx in Model.WalletTransactions)
+                            {
+                                var isDebit = tx.Type == "Purchase";
+                                <tr>
+                                    <td class="text-nowrap">@($"{UiFormatters.ToVietnamTime(tx.CreatedAt):dd/MM HH:mm:ss}")</td>
+                                    <td>
+                                        <div class="fw-semibold">@tx.UserFullName</div>
+                                        <div class="text-muted">@tx.UserEmail</div>
+                                    </td>
+                                    <td>
+                                        <span class="@UiFormatters.GetWalletTxBadgeClass(tx.Type)">
+                                            @UiFormatters.GetWalletTxTypeLabel(tx.Type)
+                                        </span>
+                                    </td>
+                                    <td class="fw-bold @(isDebit ? "text-danger" : "text-success") text-nowrap">
+                                        @(isDebit ? "-" : "+")@IndexModel.FormatVndExact(tx.Amount)
+                                    </td>
+                                    <td class="text-nowrap">
+                                        @IndexModel.FormatVndExact(tx.BalanceBefore) &rarr; <strong>@IndexModel.FormatVndExact(tx.BalanceAfter)</strong>
+                                    </td>
+                                    <td class="font-monospace">
+                                        @if (!string.IsNullOrWhiteSpace(tx.TopUpCode))
+                                        {
+                                            <span>@tx.TopUpCode</span>
+                                        }
+                                        else if (tx.BookingId.HasValue)
+                                        {
+                                            <a asp-page="/Bookings/Status" asp-route-id="@tx.BookingId.Value">
+                                                #@UiFormatters.ShortId(tx.BookingId.Value.ToString(), 8)
+                                            </a>
+                                        }
+                                        else
+                                        {
+                                            <span>—</span>
+                                        }
+                                    </td>
+                                    <td>@tx.Description</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </section>
 </div>
 
 <!-- Create / Edit Event Modal -->
@@ -793,67 +801,3 @@
         </div>
     </div>
 </div>
-
-@section Scripts {
-    <script>
-        (function () {
-            const scanBtn = document.getElementById('adminScanCameraBtn');
-            const stopBtn = document.getElementById('adminStopCameraBtn');
-            const camBox = document.getElementById('adminCameraBox');
-            const video = document.getElementById('adminCameraVideo');
-            const camStatus = document.getElementById('adminCameraStatus');
-            const codeInput = document.getElementById('checkInCodeInput');
-            const checkInForm = document.getElementById('adminCheckInForm');
-            if (!scanBtn || !camBox || !video || !codeInput || !checkInForm) return;
-
-            let activeStream = null;
-            let scanTimer = null;
-
-            const stopScanner = () => {
-                if (scanTimer) { clearInterval(scanTimer); scanTimer = null; }
-                if (activeStream) {
-                    activeStream.getTracks().forEach(t => t.stop());
-                    activeStream = null;
-                }
-                video.srcObject = null;
-                camBox.classList.add('d-none');
-            };
-
-            scanBtn.addEventListener('click', async () => {
-                if (!('BarcodeDetector' in window) || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                    alert('Trình duyệt hiện tại không hỗ trợ quét Camera QR trực tiếp (hoặc chưa kết nối webcam). Vui lòng nhập hoặc dán mã vé TK-... vào ô bên dưới.');
-                    codeInput.focus();
-                    return;
-                }
-
-                try {
-                    const detector = new BarcodeDetector({ formats: ['qr_code'] });
-                    activeStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-                    video.srcObject = activeStream;
-                    await video.play();
-                    camBox.classList.remove('d-none');
-                    if (camStatus) camStatus.textContent = 'Đang quét QR vé...';
-
-                    scanTimer = setInterval(async () => {
-                        try {
-                            const codes = await detector.detect(video);
-                            if (codes && codes.length > 0 && codes[0].rawValue) {
-                                codeInput.value = codes[0].rawValue.trim().toUpperCase();
-                                stopScanner();
-                                checkInForm.submit();
-                            }
-                        } catch {
-                            // Keep scanning frames
-                        }
-                    }, 350);
-                } catch {
-                    stopScanner();
-                    alert('Không thể truy cập camera thiết bị. Vui lòng nhập hoặc dán mã vé TK-... trực tiếp.');
-                    codeInput.focus();
-                }
-            });
-
-            if (stopBtn) stopBtn.addEventListener('click', stopScanner);
-        })();
-    </script>
-}

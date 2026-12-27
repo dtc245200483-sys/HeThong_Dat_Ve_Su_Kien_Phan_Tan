@@ -5,28 +5,25 @@ public class PaymentOptions
     public const string SectionName = "Payment";
 
     /// <summary>
-    /// Số phút giữ vé khi đơn ở trạng thái AwaitingPayment (mặc định 5 phút).
+    /// Số phút giữ chỗ (giữ tương thích cấu hình cũ, không còn dùng trong luồng ví).
     /// </summary>
     public int HoldMinutes { get; set; } = 5;
 
     /// <summary>
-    /// Bật nút giả lập thanh toán cho môi trường demo / local.
+    /// Bật chế độ nạp tiền demo ("Giả lập đã chuyển khoản") cho môi trường dev / demo.
     /// </summary>
     public bool AllowMockPayment { get; set; }
 
     /// <summary>
-    /// Mã BIN ngân hàng theo chuẩn NAPAS 247 (mặc định MB Bank: 970422).
+    /// Mã BIN ngân hàng mặc định (VietinBank: 970415) dùng để sinh mã VietQR nạp tiền.
     /// </summary>
-    public string BankBin { get; set; } = "970422";
+    public string BankBin { get; set; } = "970415";
 
-    public string BankShortName { get; set; } = "MB Bank";
+    public string BankShortName { get; set; } = "VietinBank";
 
-    public string AccountNumber { get; set; } = "08889992026";
+    public string AccountNumber { get; set; } = "106882793586";
 
-    public string AccountName { get; set; } = "TICKNODE EVENT DEMO";
+    public string AccountName { get; set; } = "TICKNODE";
 
-    /// <summary>
-    /// Secret xác thực header X-Webhook-Secret cho webhook thanh toán.
-    /// </summary>
     public string WebhookSecret { get; set; } = string.Empty;
 }

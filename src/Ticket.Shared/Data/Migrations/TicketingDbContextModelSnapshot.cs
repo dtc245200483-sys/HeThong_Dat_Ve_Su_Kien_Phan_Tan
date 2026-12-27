@@ -223,13 +223,6 @@ namespace Ticket.Shared.Data.Migrations
                     b.Property<DateTimeOffset?>("PaidAt")
                         .HasColumnType("datetimeoffset");
 
-                    b.Property<string>("PaymentCode")
-                        .HasMaxLength(16)
-                        .HasColumnType("nvarchar(16)");
-
-                    b.Property<DateTimeOffset?>("PaymentExpiresAt")
-                        .HasColumnType("datetimeoffset");
-
                     b.Property<DateTimeOffset?>("ProcessedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -261,15 +254,9 @@ namespace Ticket.Shared.Data.Migrations
 
                     b.HasIndex("EventId");
 
-                    b.HasIndex("PaymentCode")
-                        .IsUnique()
-                        .HasFilter("[PaymentCode] IS NOT NULL");
-
                     b.HasIndex("Status");
 
                     b.HasIndex("UserId");
-
-                    b.HasIndex("Status", "PaymentExpiresAt");
 
                     b.HasIndex("UserId", "EventId")
                         .IsUnique()
@@ -396,71 +383,6 @@ namespace Ticket.Shared.Data.Migrations
                     b.HasIndex("PublishedAt", "IsFailed", "CreatedAt");
 
                     b.ToTable("OutboxMessages", (string)null);
-                });
-
-            modelBuilder.Entity("Ticket.Shared.Entities.PaymentTransaction", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<Guid>("BookingId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<decimal>("ExpectedAmount")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("decimal(18,2)");
-
-                    b.Property<string>("ExternalTransactionId")
-                        .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
-
-                    b.Property<string>("Note")
-                        .HasMaxLength(300)
-                        .HasColumnType("nvarchar(300)");
-
-                    b.Property<string>("Outcome")
-                        .IsRequired()
-                        .HasMaxLength(40)
-                        .HasColumnType("nvarchar(40)");
-
-                    b.Property<decimal>("PaidAmount")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("decimal(18,2)");
-
-                    b.Property<string>("PaymentCode")
-                        .IsRequired()
-                        .HasMaxLength(16)
-                        .HasColumnType("nvarchar(16)");
-
-                    b.Property<string>("Provider")
-                        .IsRequired()
-                        .HasMaxLength(40)
-                        .HasColumnType("nvarchar(40)");
-
-                    b.Property<DateTimeOffset>("ReceivedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<DateTimeOffset?>("ResolvedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<string>("ResolvedNote")
-                        .HasMaxLength(300)
-                        .HasColumnType("nvarchar(300)");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("BookingId");
-
-                    b.HasIndex("ExternalTransactionId")
-                        .IsUnique()
-                        .HasFilter("[ExternalTransactionId] IS NOT NULL");
-
-                    b.HasIndex("PaymentCode");
-
-                    b.HasIndex("ReceivedAt");
-
-                    b.ToTable("PaymentTransactions", (string)null);
                 });
 
             modelBuilder.Entity("Ticket.Shared.Entities.ProcessedMessage", b =>
@@ -592,6 +514,12 @@ namespace Ticket.Shared.Data.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");
 
+                    b.Property<decimal>("WalletBalance")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)")
+                        .HasDefaultValue(0m);
+
                     b.HasKey("Id");
 
                     b.HasIndex("Email")
@@ -605,7 +533,115 @@ namespace Ticket.Shared.Data.Migrations
                         .HasDatabaseName("UserNameIndex")
                         .HasFilter("[NormalizedUserName] IS NOT NULL");
 
-                    b.ToTable("Users", (string)null);
+                    b.ToTable("Users", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Users_WalletBalance_NonNegative", "[WalletBalance] >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("Ticket.Shared.Entities.WalletTopUp", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("TopUpCode")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TopUpCode")
+                        .IsUnique();
+
+                    b.HasIndex("UserId", "CreatedAt");
+
+                    b.ToTable("WalletTopUps", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_WalletTopUps_Amount_Positive", "[Amount] > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Ticket.Shared.Entities.WalletTransaction", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("BalanceAfter")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("BalanceBefore")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid?>("BookingId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("TopUpCode")
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BookingId");
+
+                    b.HasIndex("TopUpCode")
+                        .IsUnique()
+                        .HasFilter("[TopUpCode] IS NOT NULL");
+
+                    b.HasIndex("BookingId", "Type")
+                        .IsUnique()
+                        .HasFilter("[BookingId] IS NOT NULL");
+
+                    b.HasIndex("UserId", "CreatedAt");
+
+                    b.ToTable("WalletTransactions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_WalletTransactions_Amount_Positive", "[Amount] > 0");
+
+                            t.HasCheckConstraint("CK_WalletTransactions_Balances_NonNegative", "[BalanceBefore] >= 0 AND [BalanceAfter] >= 0");
+                        });
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<System.Guid>", b =>
@@ -678,17 +714,6 @@ namespace Ticket.Shared.Data.Migrations
                     b.Navigation("User");
                 });
 
-            modelBuilder.Entity("Ticket.Shared.Entities.PaymentTransaction", b =>
-                {
-                    b.HasOne("Ticket.Shared.Entities.Booking", "Booking")
-                        .WithMany("PaymentTransactions")
-                        .HasForeignKey("BookingId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Booking");
-                });
-
             modelBuilder.Entity("Ticket.Shared.Entities.TicketPass", b =>
                 {
                     b.HasOne("Ticket.Shared.Entities.Booking", "Booking")
@@ -708,11 +733,40 @@ namespace Ticket.Shared.Data.Migrations
                     b.Navigation("Event");
                 });
 
+            modelBuilder.Entity("Ticket.Shared.Entities.WalletTopUp", b =>
+                {
+                    b.HasOne("Ticket.Shared.Entities.User", "User")
+                        .WithMany("WalletTopUps")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Ticket.Shared.Entities.WalletTransaction", b =>
+                {
+                    b.HasOne("Ticket.Shared.Entities.Booking", "Booking")
+                        .WithMany("WalletTransactions")
+                        .HasForeignKey("BookingId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("Ticket.Shared.Entities.User", "User")
+                        .WithMany("WalletTransactions")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Booking");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("Ticket.Shared.Entities.Booking", b =>
                 {
-                    b.Navigation("PaymentTransactions");
-
                     b.Navigation("TicketPasses");
+
+                    b.Navigation("WalletTransactions");
                 });
 
             modelBuilder.Entity("Ticket.Shared.Entities.Event", b =>
@@ -723,6 +777,10 @@ namespace Ticket.Shared.Data.Migrations
             modelBuilder.Entity("Ticket.Shared.Entities.User", b =>
                 {
                     b.Navigation("Bookings");
+
+                    b.Navigation("WalletTopUps");
+
+                    b.Navigation("WalletTransactions");
                 });
 #pragma warning restore 612, 618
         }

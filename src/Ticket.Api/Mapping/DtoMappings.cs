@@ -43,7 +43,8 @@ public static class DtoMappings
             user.Id,
             user.FullName,
             user.Email ?? string.Empty,
-            user.PhoneNumber ?? string.Empty
+            user.PhoneNumber ?? string.Empty,
+            user.WalletBalance
         );
 
     public static AdminUserDto ToAdminUserDto(this User user, string role, int bookingsCount) =>
@@ -56,7 +57,8 @@ public static class DtoMappings
             user.LockoutEnd.HasValue && user.LockoutEnd.Value > DateTimeOffset.UtcNow,
             user.LockoutEnd,
             bookingsCount,
-            user.CreatedAt
+            user.CreatedAt,
+            user.WalletBalance
         );
 
     public static TicketPassDto ToDto(this TicketPass pass, bool includeQrSvg = true) =>
@@ -70,64 +72,17 @@ public static class DtoMappings
             includeQrSvg ? QrCodeHelper.BuildQrSvgDataUri(pass.TicketCode, pixelsPerModule: 5) : string.Empty
         );
 
-    public static PaymentTransactionDto ToDto(this PaymentTransaction tx) =>
-        new(
-            tx.Id,
-            tx.BookingId,
-            tx.Provider,
-            tx.ExternalTransactionId,
-            tx.PaymentCode,
-            tx.ExpectedAmount,
-            tx.PaidAmount,
-            tx.Outcome,
-            tx.Note,
-            tx.ReceivedAt,
-            tx.ResolvedAt,
-            tx.ResolvedNote
-        );
-
     public static BookingDetailDto ToDetailDto(
         this Booking booking,
-        PaymentOptions? paymentOptions = null,
-        bool canMockPay = false,
         bool includeQrDetails = true)
     {
         var effectiveTotal = booking.TotalAmount > 0m
             ? booking.TotalAmount
             : Math.Max(0m, (booking.Event?.Price ?? 0m) * booking.Quantity);
 
-        string? qrPayload = null;
-        string? qrSvgDataUri = null;
-        BankTransferInfoDto? bankInfo = null;
-
-        if (includeQrDetails &&
-            booking.Status == BookingStatus.AwaitingPayment &&
-            !string.IsNullOrWhiteSpace(booking.PaymentCode) &&
-            effectiveTotal > 0m)
-        {
-            var opts = paymentOptions ?? new PaymentOptions();
-            qrPayload = QrCodeHelper.BuildVietQrPayload(
-                opts.BankBin,
-                opts.AccountNumber,
-                effectiveTotal,
-                booking.PaymentCode);
-            qrSvgDataUri = QrCodeHelper.BuildQrSvgDataUri(qrPayload, pixelsPerModule: 6);
-            bankInfo = new BankTransferInfoDto(
-                opts.BankShortName,
-                opts.AccountNumber,
-                opts.AccountName,
-                booking.PaymentCode,
-                effectiveTotal);
-        }
-
         var tickets = booking.TicketPasses?
             .OrderBy(p => p.TicketIndex)
             .Select(p => p.ToDto(includeQrDetails))
-            .ToList();
-
-        var transactions = booking.PaymentTransactions?
-            .OrderByDescending(t => t.ReceivedAt)
-            .Select(t => t.ToDto())
             .ToList();
 
         return new BookingDetailDto(
@@ -147,15 +102,8 @@ public static class DtoMappings
             booking.ProcessedAt,
             booking.CancelledAt,
             effectiveTotal,
-            booking.PaymentCode,
-            booking.PaymentExpiresAt,
             booking.PaidAt,
-            qrPayload,
-            qrSvgDataUri,
-            bankInfo,
-            canMockPay && booking.Status == BookingStatus.AwaitingPayment,
             tickets,
-            transactions,
             EventImageCatalog.ResolveFallbackUrl(booking.Event?.ImageUrl, booking.Event?.Category),
             booking.Event?.Category,
             booking.HiddenByUserAt

@@ -14,10 +14,7 @@ public record SystemOverviewDto(
     int CancelledBookings,
     int BookingDlqCount,
     int AuditDlqCount,
-    DateTimeOffset CheckedAt,
-    int AwaitingPaymentBookings = 0,
-    int ExpiredBookings = 0,
-    int RefundRequiredBookings = 0);
+    DateTimeOffset CheckedAt);
 
 public record DlqMessageDto(
     string QueueName,

@@ -1,16 +1,15 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 using Ticket.Api.Auth;
+using Ticket.Api.Hubs;
 using Ticket.Api.Mapping;
 using Ticket.Api.Middleware;
-using Ticket.Api.Services;
 using Ticket.Shared.Contracts;
 using Ticket.Shared.Data;
 using Ticket.Shared.DTOs;
 using Ticket.Shared.Entities;
-using Ticket.Shared.Messaging;
 
 namespace Ticket.Api.Endpoints;
 
@@ -29,7 +28,6 @@ public static class BookingEndpoints
             bool? includeHidden,
             HttpContext httpContext,
             TicketingDbContext db,
-            IOptions<PaymentOptions> paymentOptions,
             CancellationToken ct) =>
         {
             var currentUserId = httpContext.User.GetUserId();
@@ -56,7 +54,7 @@ public static class BookingEndpoints
                 {
                     return Results.BadRequest(new
                     {
-                        error = $"Trạng thái '{status}' không hợp lệ. Các giá trị hợp lệ: Pending, AwaitingPayment, Confirmed, Expired, RefundRequired, Rejected, Cancelled."
+                        error = $"Trạng thái '{status}' không hợp lệ. Các giá trị hợp lệ: Pending, Confirmed, Rejected, Cancelled."
                     });
                 }
 
@@ -67,9 +65,8 @@ public static class BookingEndpoints
                 .OrderByDescending(b => b.RequestedAt)
                 .ToListAsync(ct);
 
-            var allowMock = paymentOptions.Value.AllowMockPayment;
             return Results.Ok(bookings
-                .Select(b => b.ToDetailDto(paymentOptions.Value, allowMock, includeQrDetails: false))
+                .Select(b => b.ToDetailDto(includeQrDetails: false))
                 .ToList());
         })
         .WithName("GetMyBookings")
@@ -165,7 +162,7 @@ public static class BookingEndpoints
                 });
             }
 
-            // Safeguard #2: count Pending, AwaitingPayment, and Confirmed tickets together.
+            // Count Pending and Confirmed tickets together against per-user event limit.
             var usedTickets = await db.Bookings
                 .AsNoTracking()
                 .Where(b => b.UserId == effectiveUserId &&
@@ -267,7 +264,6 @@ public static class BookingEndpoints
             Guid id,
             HttpContext httpContext,
             TicketingDbContext db,
-            IOptions<PaymentOptions> paymentOptions,
             CancellationToken ct) =>
         {
             var currentUserId = httpContext.User.GetUserId();
@@ -281,7 +277,6 @@ public static class BookingEndpoints
                 .Include(b => b.Event)
                 .Include(b => b.User)
                 .Include(b => b.TicketPasses)
-                .Include(b => b.PaymentTransactions)
                 .FirstOrDefaultAsync(b => b.Id == id, ct);
 
             if (booking is null)
@@ -296,93 +291,19 @@ public static class BookingEndpoints
                     statusCode: StatusCodes.Status403Forbidden);
             }
 
-            return Results.Ok(booking.ToDetailDto(
-                paymentOptions.Value,
-                canMockPay: paymentOptions.Value.AllowMockPayment,
-                includeQrDetails: true));
+            return Results.Ok(booking.ToDetailDto(includeQrDetails: true));
         })
         .WithName("GetBookingById")
-        .WithSummary("Tra cứu trạng thái đơn, thông tin QR thanh toán và vé điện tử")
+        .WithSummary("Tra cứu trạng thái đơn đặt vé và vé điện tử QR")
         .Produces<BookingDetailDto>(StatusCodes.Status200OK)
         .Produces(StatusCodes.Status403Forbidden)
         .Produces(StatusCodes.Status404NotFound);
-
-        group.MapPost("/{id:guid}/mock-pay", async (
-            Guid id,
-            MockPaymentRequest? request,
-            HttpContext httpContext,
-            TicketingDbContext db,
-            PaymentService paymentService,
-            IOptions<PaymentOptions> paymentOptions,
-            CancellationToken ct) =>
-        {
-            var currentUserId = httpContext.User.GetUserId();
-            if (!currentUserId.HasValue)
-            {
-                return Results.Unauthorized();
-            }
-
-            if (!paymentOptions.Value.AllowMockPayment)
-            {
-                return Results.Json(
-                    new { error = "Chức năng giả lập thanh toán đang tắt ở môi trường hiện tại." },
-                    statusCode: StatusCodes.Status403Forbidden);
-            }
-
-            var meta = await db.Bookings
-                .AsNoTracking()
-                .Where(b => b.Id == id)
-                .Select(b => new { b.UserId, b.TotalAmount, b.PaymentCode, b.Event!.Price, b.Quantity })
-                .FirstOrDefaultAsync(ct);
-
-            if (meta is null)
-            {
-                return Results.NotFound(new { error = $"Không tìm thấy yêu cầu đặt vé với ID '{id}'." });
-            }
-
-            if (meta.UserId != currentUserId.Value && !httpContext.User.IsAdmin())
-            {
-                return Results.Json(
-                    new { error = "Bạn chỉ có quyền xác nhận thanh toán cho đơn đặt vé của chính mình." },
-                    statusCode: StatusCodes.Status403Forbidden);
-            }
-
-            if (request?.Amount < 0m)
-            {
-                return Results.BadRequest(new { error = "Số tiền giả lập thanh toán không được âm." });
-            }
-
-            var expectedAmount = meta.TotalAmount > 0m ? meta.TotalAmount : Math.Max(0m, meta.Price * meta.Quantity);
-            var paidAmount = request?.Amount is null or 0m ? expectedAmount : request.Amount.Value;
-
-            var result = await paymentService.ProcessPaymentAsync(
-                bookingId: id,
-                paymentCode: meta.PaymentCode,
-                paidAmount: paidAmount,
-                provider: "MockDev",
-                externalTransactionId: $"MOCK-{Guid.NewGuid():N}"[..24],
-                note: request?.Note ?? "Giả lập thanh toán thành công trên giao diện",
-                ct: ct);
-
-            if (result.StatusCode != StatusCodes.Status200OK || result.Response is null)
-            {
-                return Results.Json(new { error = result.ErrorMessage }, statusCode: result.StatusCode);
-            }
-
-            return Results.Ok(result.Response);
-        })
-        .WithName("MockPayBooking")
-        .WithSummary("Giả lập thanh toán thành công cho đơn AwaitingPayment (để amount = 0 hoặc null để khớp đúng tổng tiền đơn)")
-        .Produces<PaymentProcessResponse>(StatusCodes.Status200OK)
-        .Produces(StatusCodes.Status403Forbidden)
-        .Produces(StatusCodes.Status404NotFound)
-        .Produces(StatusCodes.Status409Conflict);
 
         group.MapPost("/{id:guid}/cancel", async (
             Guid id,
             HttpContext httpContext,
             TicketingDbContext db,
-            IOptions<PaymentOptions> paymentOptions,
+            IHubContext<TicketHub> hubContext,
             ILoggerFactory loggerFactory,
             CancellationToken ct) =>
         {
@@ -425,9 +346,15 @@ public static class BookingEndpoints
                 {
                     if (db.Database.IsSqlServer())
                     {
-                        // Match BookingProcessor & PaymentService lock order (Events -> Bookings) to prevent deadlocks.
+                        // Strict universal lock order: Events -> Users -> Bookings -> TicketPasses.
                         await db.Database.ExecuteSqlInterpolatedAsync(
-                            $"SELECT 1 FROM Events WITH (UPDLOCK) WHERE Id = {existingMeta.EventId}",
+                            $"SELECT 1 FROM [Events] WITH (UPDLOCK, ROWLOCK) WHERE [Id] = {existingMeta.EventId}",
+                            ct);
+                        await db.Database.ExecuteSqlInterpolatedAsync(
+                            $"SELECT 1 FROM [Users] WITH (UPDLOCK, ROWLOCK) WHERE [Id] = {existingMeta.UserId}",
+                            ct);
+                        await db.Database.ExecuteSqlInterpolatedAsync(
+                            $"SELECT 1 FROM [Bookings] WITH (UPDLOCK, ROWLOCK) WHERE [Id] = {id}",
                             ct);
                     }
 
@@ -437,7 +364,6 @@ public static class BookingEndpoints
                         .Select(b => new
                         {
                             b.Status,
-                            b.PaidAt,
                             b.TotalAmount,
                             b.EventId,
                             b.UserId,
@@ -452,44 +378,28 @@ public static class BookingEndpoints
                         return CancelResult.NotFound();
                     }
 
-                    var now = DateTimeOffset.UtcNow;
-                    int updatedRows;
-                    BookingStatus targetStatus;
-                    string? cancelReason = null;
-
-                    if (currentState.Status == BookingStatus.AwaitingPayment)
-                    {
-                        // Safeguard #3: cancelling before payment releases tickets immediately with no refund needed.
-                        targetStatus = BookingStatus.Cancelled;
-                        cancelReason = "Khách hàng hủy giữ chỗ trước khi thanh toán.";
-                        updatedRows = await db.Bookings
-                            .Where(b => b.Id == id && b.Status == BookingStatus.AwaitingPayment)
-                            .ExecuteUpdateAsync(setters => setters
-                                .SetProperty(b => b.Status, BookingStatus.Cancelled)
-                                .SetProperty(b => b.CancelledAt, now)
-                                .SetProperty(b => b.RejectionReason, cancelReason), ct);
-                    }
-                    else if (currentState.Status == BookingStatus.Confirmed)
-                    {
-                        // Safeguard #3: paid order cancellation returns tickets and flags RefundRequired for admin reconciliation.
-                        var isPaidOrder = currentState.PaidAt.HasValue && currentState.TotalAmount > 0m;
-                        targetStatus = isPaidOrder ? BookingStatus.RefundRequired : BookingStatus.Cancelled;
-                        cancelReason = isPaidOrder
-                            ? "Khách hàng hủy đơn sau khi đã thanh toán — chờ Admin đối soát hoàn tiền."
-                            : null;
-
-                        updatedRows = await db.Bookings
-                            .Where(b => b.Id == id && b.Status == BookingStatus.Confirmed)
-                            .ExecuteUpdateAsync(setters => setters
-                                .SetProperty(b => b.Status, targetStatus)
-                                .SetProperty(b => b.CancelledAt, now)
-                                .SetProperty(b => b.RejectionReason, cancelReason), ct);
-                    }
-                    else
+                    if (currentState.Status != BookingStatus.Confirmed)
                     {
                         if (transaction is not null) await transaction.RollbackAsync(ct);
-                        return CancelResult.Conflict(currentState.Status);
+                        return CancelResult.Conflict($"Chỉ có thể hủy đơn đặt vé đã được xác nhận (hiện tại: {currentState.Status}).");
                     }
+
+                    var hasCheckedInPass = await db.TicketPasses
+                        .AsNoTracking()
+                        .AnyAsync(p => p.BookingId == id && p.CheckedInAt != null, ct);
+
+                    if (hasCheckedInPass)
+                    {
+                        if (transaction is not null) await transaction.RollbackAsync(ct);
+                        return CancelResult.Conflict("Không thể hủy đơn vì vé đã được check-in vào cửa.");
+                    }
+
+                    var now = DateTimeOffset.UtcNow;
+                    var updatedRows = await db.Bookings
+                        .Where(b => b.Id == id && b.Status == BookingStatus.Confirmed)
+                        .ExecuteUpdateAsync(setters => setters
+                            .SetProperty(b => b.Status, BookingStatus.Cancelled)
+                            .SetProperty(b => b.CancelledAt, now), ct);
 
                     if (updatedRows == 0)
                     {
@@ -503,11 +413,11 @@ public static class BookingEndpoints
 
                         return latestStatus is null
                             ? CancelResult.NotFound()
-                            : CancelResult.Conflict(latestStatus.Value);
+                            : CancelResult.Conflict($"Chỉ có thể hủy đơn đặt vé đã được xác nhận (hiện tại: {latestStatus.Value}).");
                     }
 
                     await db.TicketPasses
-                        .Where(p => p.BookingId == id && !p.IsVoided)
+                        .Where(p => p.BookingId == id && !p.IsVoided && p.CheckedInAt == null)
                         .ExecuteUpdateAsync(setters => setters.SetProperty(p => p.IsVoided, true), ct);
 
                     await db.Events
@@ -517,6 +427,52 @@ public static class BookingEndpoints
                             e => e.AvailableTickets + currentState.Quantity > e.TotalTickets
                                 ? e.TotalTickets
                                 : e.AvailableTickets + currentState.Quantity), ct);
+
+                    decimal? refundedWalletBalance = null;
+                    var purchaseTx = await db.WalletTransactions
+                        .AsNoTracking()
+                        .Where(t => t.BookingId == id && t.Type == WalletTransactionType.Purchase)
+                        .Select(t => new { t.Amount })
+                        .FirstOrDefaultAsync(ct);
+
+                    if (purchaseTx is not null && purchaseTx.Amount > 0m)
+                    {
+                        var alreadyRefunded = await db.WalletTransactions
+                            .AsNoTracking()
+                            .AnyAsync(t => t.BookingId == id && t.Type == WalletTransactionType.Refund, ct);
+
+                        if (!alreadyRefunded)
+                        {
+                            var balanceBefore = await db.Users
+                                .AsNoTracking()
+                                .Where(u => u.Id == currentState.UserId)
+                                .Select(u => (decimal?)u.WalletBalance)
+                                .FirstOrDefaultAsync(ct) ?? 0m;
+
+                            await db.Users
+                                .Where(u => u.Id == currentState.UserId)
+                                .ExecuteUpdateAsync(setters => setters.SetProperty(
+                                    u => u.WalletBalance,
+                                    u => u.WalletBalance + purchaseTx.Amount), ct);
+
+                            var balanceAfter = balanceBefore + purchaseTx.Amount;
+                            refundedWalletBalance = balanceAfter;
+
+                            await db.WalletTransactions.AddAsync(new WalletTransaction
+                            {
+                                Id = Guid.NewGuid(),
+                                UserId = currentState.UserId,
+                                BookingId = id,
+                                TopUpCode = null,
+                                Type = WalletTransactionType.Refund,
+                                Amount = purchaseTx.Amount,
+                                BalanceBefore = balanceBefore,
+                                BalanceAfter = balanceAfter,
+                                Description = $"Hoàn tiền hủy đơn {id.ToString()[..8].ToUpperInvariant()} ({currentState.Quantity} vé)",
+                                CreatedAt = now
+                            }, ct);
+                        }
+                    }
 
                     var evSnapshot = await db.Events
                         .AsNoTracking()
@@ -530,12 +486,13 @@ public static class BookingEndpoints
                         EventId: currentState.EventId,
                         UserId: currentState.UserId,
                         Quantity: currentState.Quantity,
-                        Status: targetStatus.ToString(),
-                        RejectionReason: cancelReason,
+                        Status: nameof(BookingStatus.Cancelled),
+                        RejectionReason: null,
                         AvailableTickets: evSnapshot?.AvailableTickets ?? 0,
                         TotalTickets: evSnapshot?.TotalTickets ?? 0,
                         CorrelationId: currentState.CorrelationId,
-                        OccurredAt: now);
+                        OccurredAt: now,
+                        WalletBalance: refundedWalletBalance);
 
                     await db.OutboxMessages.AddAsync(new OutboxMessage
                     {
@@ -558,17 +515,15 @@ public static class BookingEndpoints
                         .Include(b => b.Event)
                         .Include(b => b.User)
                         .Include(b => b.TicketPasses)
-                        .Include(b => b.PaymentTransactions)
                         .FirstAsync(b => b.Id == id, ct);
 
-                    return CancelResult.Success(refreshed);
+                    return CancelResult.Success(refreshed, refundedWalletBalance);
                 }
 
                 var booking = await db.Bookings
                     .Include(b => b.Event)
                     .Include(b => b.User)
                     .Include(b => b.TicketPasses)
-                    .Include(b => b.PaymentTransactions)
                     .FirstOrDefaultAsync(b => b.Id == id, ct);
 
                 if (booking is null)
@@ -576,31 +531,19 @@ public static class BookingEndpoints
                     return CancelResult.NotFound();
                 }
 
-                if (booking.Status != BookingStatus.AwaitingPayment && booking.Status != BookingStatus.Confirmed)
+                if (booking.Status != BookingStatus.Confirmed)
                 {
-                    return CancelResult.Conflict(booking.Status);
+                    return CancelResult.Conflict($"Chỉ có thể hủy đơn đặt vé đã được xác nhận (hiện tại: {booking.Status}).");
+                }
+
+                if (booking.TicketPasses.Any(p => p.CheckedInAt.HasValue))
+                {
+                    return CancelResult.Conflict("Không thể hủy đơn vì vé đã được check-in vào cửa.");
                 }
 
                 var inMemoryNow = DateTimeOffset.UtcNow;
-                var inMemoryIsPaidCancel = booking.Status == BookingStatus.Confirmed &&
-                                           booking.PaidAt.HasValue &&
-                                           booking.TotalAmount > 0m;
-
+                booking.Status = BookingStatus.Cancelled;
                 booking.CancelledAt = inMemoryNow;
-                if (booking.Status == BookingStatus.AwaitingPayment)
-                {
-                    booking.Status = BookingStatus.Cancelled;
-                    booking.RejectionReason = "Khách hàng hủy giữ chỗ trước khi thanh toán.";
-                }
-                else if (inMemoryIsPaidCancel)
-                {
-                    booking.Status = BookingStatus.RefundRequired;
-                    booking.RejectionReason = "Khách hàng hủy đơn sau khi đã thanh toán — chờ Admin đối soát hoàn tiền.";
-                }
-                else
-                {
-                    booking.Status = BookingStatus.Cancelled;
-                }
 
                 foreach (var pass in booking.TicketPasses)
                 {
@@ -614,18 +557,55 @@ public static class BookingEndpoints
                         booking.Event.AvailableTickets + booking.Quantity);
                 }
 
+                decimal? inMemoryRefundedBalance = null;
+                var inMemoryPurchase = await db.WalletTransactions
+                    .AsNoTracking()
+                    .Where(t => t.BookingId == booking.Id && t.Type == WalletTransactionType.Purchase)
+                    .Select(t => new { t.Amount })
+                    .FirstOrDefaultAsync(ct);
+
+                if (inMemoryPurchase is not null && inMemoryPurchase.Amount > 0m && booking.User is not null)
+                {
+                    var alreadyRefunded = await db.WalletTransactions
+                        .AsNoTracking()
+                        .AnyAsync(t => t.BookingId == booking.Id && t.Type == WalletTransactionType.Refund, ct);
+
+                    if (!alreadyRefunded)
+                    {
+                        var before = booking.User.WalletBalance;
+                        var after = before + inMemoryPurchase.Amount;
+                        booking.User.WalletBalance = after;
+                        inMemoryRefundedBalance = after;
+
+                        await db.WalletTransactions.AddAsync(new WalletTransaction
+                        {
+                            Id = Guid.NewGuid(),
+                            UserId = booking.UserId,
+                            BookingId = booking.Id,
+                            TopUpCode = null,
+                            Type = WalletTransactionType.Refund,
+                            Amount = inMemoryPurchase.Amount,
+                            BalanceBefore = before,
+                            BalanceAfter = after,
+                            Description = $"Hoàn tiền hủy đơn {booking.Id.ToString()[..8].ToUpperInvariant()} ({booking.Quantity} vé)",
+                            CreatedAt = inMemoryNow
+                        }, ct);
+                    }
+                }
+
                 var inMemoryOutcome = new BookingOutcomeEvent(
                     MessageId: Guid.NewGuid(),
                     BookingId: booking.Id,
                     EventId: booking.EventId,
                     UserId: booking.UserId,
                     Quantity: booking.Quantity,
-                    Status: booking.Status.ToString(),
-                    RejectionReason: booking.RejectionReason,
+                    Status: nameof(BookingStatus.Cancelled),
+                    RejectionReason: null,
                     AvailableTickets: booking.Event?.AvailableTickets ?? 0,
                     TotalTickets: booking.Event?.TotalTickets ?? 0,
                     CorrelationId: booking.CorrelationId,
-                    OccurredAt: inMemoryNow);
+                    OccurredAt: inMemoryNow,
+                    WalletBalance: inMemoryRefundedBalance);
 
                 await db.OutboxMessages.AddAsync(new OutboxMessage
                 {
@@ -637,7 +617,7 @@ public static class BookingEndpoints
                 }, ct);
 
                 await db.SaveChangesAsync(ct);
-                return CancelResult.Success(booking);
+                return CancelResult.Success(booking, inMemoryRefundedBalance);
             });
 
             if (outcome.IsNotFound)
@@ -645,140 +625,30 @@ public static class BookingEndpoints
                 return Results.NotFound(new { error = $"Không tìm thấy yêu cầu đặt vé với ID '{id}'." });
             }
 
-            if (outcome.ConflictStatus is { } status)
+            if (!string.IsNullOrEmpty(outcome.ConflictError))
             {
-                return Results.Conflict(new
-                {
-                    error = $"Chỉ có thể hủy đơn khi đang AwaitingPayment hoặc Confirmed (hiện tại: {status})."
-                });
+                return Results.Conflict(new { error = outcome.ConflictError });
             }
 
             var cancelledBooking = outcome.Booking!;
-            logger.LogInformation(
-                "Booking {BookingId} cancelled -> {Status}; restored {Quantity} ticket(s) for Event {EventId} (CorrelationId: {CorrelationId})",
-                cancelledBooking.Id, cancelledBooking.Status, cancelledBooking.Quantity, cancelledBooking.EventId, cancelledBooking.CorrelationId);
+            if (outcome.WalletBalance.HasValue)
+            {
+                await hubContext.Clients.User(cancelledBooking.UserId.ToString()).SendAsync(
+                    "WalletBalanceUpdated",
+                    cancelledBooking.UserId,
+                    outcome.WalletBalance.Value,
+                    ct);
+            }
 
-            return Results.Ok(cancelledBooking.ToDetailDto(
-                paymentOptions.Value,
-                canMockPay: paymentOptions.Value.AllowMockPayment,
-                includeQrDetails: true));
+            logger.LogInformation(
+                "Booking {BookingId} cancelled; restored {Quantity} ticket(s) for Event {EventId} (CorrelationId: {CorrelationId})",
+                cancelledBooking.Id, cancelledBooking.Quantity, cancelledBooking.EventId, cancelledBooking.CorrelationId);
+
+            return Results.Ok(cancelledBooking.ToDetailDto(includeQrDetails: true));
         })
         .WithName("CancelBooking")
-        .WithSummary("Hủy đơn giữ vé chưa thanh toán (AwaitingPayment -> Cancelled) hoặc đơn đã xác nhận (Confirmed -> Cancelled/RefundRequired)")
+        .WithSummary("Hủy đơn đặt vé đã xác nhận (Confirmed -> Cancelled), vô hiệu hóa mã vé QR và hoàn lại số lượng vé về sự kiện")
         .Produces<BookingDetailDto>(StatusCodes.Status200OK)
-        .Produces(StatusCodes.Status404NotFound)
-        .Produces(StatusCodes.Status409Conflict);
-
-        group.MapPost("/{id:guid}/refund-info", async (
-            Guid id,
-            SubmitRefundInfoRequest req,
-            HttpContext httpContext,
-            TicketingDbContext db,
-            CancellationToken ct) =>
-        {
-            var currentUserId = httpContext.User.GetUserId();
-            if (!currentUserId.HasValue)
-            {
-                return Results.Unauthorized();
-            }
-
-            var bankName = (req.BankName ?? string.Empty).Trim();
-            var accountNumber = (req.AccountNumber ?? string.Empty).Trim();
-            var accountHolder = (req.AccountHolder ?? string.Empty).Trim();
-            var extraNote = string.IsNullOrWhiteSpace(req.Note) ? null : req.Note.Trim();
-
-            if (string.IsNullOrWhiteSpace(bankName) || bankName.Length > 80)
-            {
-                return Results.BadRequest(new { error = "Vui lòng nhập tên ngân hàng nhận hoàn tiền (tối đa 80 ký tự)." });
-            }
-
-            if (string.IsNullOrWhiteSpace(accountNumber) || accountNumber.Length is < 4 or > 30)
-            {
-                return Results.BadRequest(new { error = "Số tài khoản nhận hoàn tiền phải từ 4 đến 30 ký tự." });
-            }
-
-            if (string.IsNullOrWhiteSpace(accountHolder) || accountHolder.Length > 100)
-            {
-                return Results.BadRequest(new { error = "Vui lòng nhập tên chủ tài khoản (tối đa 100 ký tự)." });
-            }
-
-            if (extraNote is not null && extraNote.Length > 120)
-            {
-                extraNote = extraNote[..120];
-            }
-
-            var booking = await db.Bookings
-                .Include(b => b.Event)
-                .Include(b => b.User)
-                .Include(b => b.TicketPasses)
-                .Include(b => b.PaymentTransactions)
-                .FirstOrDefaultAsync(b => b.Id == id, ct);
-
-            if (booking is null)
-            {
-                return Results.NotFound(new { error = $"Không tìm thấy đơn đặt vé với ID '{id}'." });
-            }
-
-            if (booking.UserId != currentUserId.Value && !httpContext.User.IsAdmin())
-            {
-                return Results.Json(
-                    new { error = "Bạn chỉ có quyền cập nhật thông tin hoàn tiền cho đơn đặt vé của chính mình." },
-                    statusCode: StatusCodes.Status403Forbidden);
-            }
-
-            if (booking.Status != BookingStatus.RefundRequired)
-            {
-                return Results.Conflict(new
-                {
-                    error = $"Chỉ có thể gửi tài khoản nhận hoàn tiền khi đơn đang ở trạng thái RefundRequired (hiện tại: {booking.Status})."
-                });
-            }
-
-            var now = DateTimeOffset.UtcNow;
-            var formattedNote = extraNote is null
-                ? $"STK hoàn: {bankName} | {accountNumber} | {accountHolder}"
-                : $"STK hoàn: {bankName} | {accountNumber} | {accountHolder} ({extraNote})";
-            if (formattedNote.Length > 300)
-            {
-                formattedNote = formattedNote[..300];
-            }
-
-            var existingInfoTx = booking.PaymentTransactions
-                .FirstOrDefault(t => t.Outcome == "RefundAccountInfo" && t.ResolvedAt == null);
-
-            if (existingInfoTx is not null)
-            {
-                existingInfoTx.Note = formattedNote;
-                existingInfoTx.ReceivedAt = now;
-            }
-            else
-            {
-                var infoTx = new PaymentTransaction
-                {
-                    Id = Guid.NewGuid(),
-                    BookingId = booking.Id,
-                    Provider = "Customer",
-                    ExternalTransactionId = null,
-                    PaymentCode = booking.PaymentCode ?? "-",
-                    ExpectedAmount = booking.TotalAmount,
-                    PaidAmount = 0m,
-                    Outcome = "RefundAccountInfo",
-                    Note = formattedNote,
-                    ReceivedAt = now
-                };
-                booking.PaymentTransactions.Add(infoTx);
-                await db.PaymentTransactions.AddAsync(infoTx, ct);
-            }
-
-            await db.SaveChangesAsync(ct);
-
-            return Results.Ok(booking.ToDetailDto(includeQrDetails: false));
-        })
-        .WithName("SubmitBookingRefundInfo")
-        .WithSummary("Khách hàng gửi hoặc cập nhật thông tin tài khoản nhận hoàn tiền cho đơn RefundRequired")
-        .Produces<BookingDetailDto>(StatusCodes.Status200OK)
-        .Produces(StatusCodes.Status400BadRequest)
-        .Produces(StatusCodes.Status403Forbidden)
         .Produces(StatusCodes.Status404NotFound)
         .Produces(StatusCodes.Status409Conflict);
 
@@ -879,7 +749,7 @@ public static class BookingEndpoints
 
     private static bool IsDismissibleForUser(Booking booking, DateTimeOffset now)
     {
-        if (booking.Status is BookingStatus.Expired or BookingStatus.Rejected or BookingStatus.Cancelled)
+        if (booking.Status is BookingStatus.Rejected or BookingStatus.Cancelled)
         {
             return true;
         }
@@ -895,11 +765,11 @@ public static class BookingEndpoints
         return false;
     }
 
-    private sealed record CancelResult(bool IsNotFound, BookingStatus? ConflictStatus, Booking? Booking)
+    private sealed record CancelResult(bool IsNotFound, string? ConflictError, Booking? Booking, decimal? WalletBalance)
     {
-        public static CancelResult NotFound() => new(true, null, null);
-        public static CancelResult Conflict(BookingStatus status) => new(false, status, null);
-        public static CancelResult Success(Booking booking) => new(false, null, booking);
+        public static CancelResult NotFound() => new(true, null, null, null);
+        public static CancelResult Conflict(string error) => new(false, error, null, null);
+        public static CancelResult Success(Booking booking, decimal? walletBalance) => new(false, null, booking, walletBalance);
     }
 
     private static bool IsUniqueConstraintViolation(DbUpdateException ex)

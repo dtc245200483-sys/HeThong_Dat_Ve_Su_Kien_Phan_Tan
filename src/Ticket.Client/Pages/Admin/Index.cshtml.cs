@@ -19,12 +19,10 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
     public List<EventDetailDto> AllEventChoices { get; private set; } = [];
     public List<BookingDetailDto> Bookings { get; private set; } = [];
     public List<AdminUserDto> Users { get; private set; } = [];
-    public List<BookingDetailDto> PaymentIssues { get; private set; } = [];
+    public List<AdminWalletUserDto> Wallets { get; private set; } = [];
+    public List<WalletTransactionDto> WalletTransactions { get; private set; } = [];
     public Guid? CurrentAdminId => User.GetCurrentUserId();
     public string? ConnectionWarning { get; private set; }
-
-    [BindProperty]
-    public string? CheckInCode { get; set; }
 
     [BindProperty(SupportsGet = true)]
     public string? EventSearch { get; set; }
@@ -38,6 +36,15 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
     [BindProperty(SupportsGet = true)]
     public string? BookingSearch { get; set; }
 
+    [BindProperty(SupportsGet = true)]
+    public Guid? WalletUserId { get; set; }
+
+    [BindProperty(SupportsGet = true)]
+    public string? WalletTxType { get; set; }
+
+    [BindProperty(SupportsGet = true)]
+    public string? WalletSearch { get; set; }
+
     [BindProperty]
     public EventFormInput EventForm { get; set; } = new();
 
@@ -47,7 +54,7 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
         var authRedirect = await AuthSessionHelper.HandleAuthFailureAsync(
             this,
             authStatus,
-            Url.Page("/Admin/Index", new { EventSearch, BookingStatus, BookingEventId, BookingSearch }),
+            Url.Page("/Admin/Index", new { EventSearch, BookingStatus, BookingEventId, BookingSearch, WalletUserId, WalletTxType, WalletSearch }),
             handleForbidden: true);
         if (authRedirect is not null)
         {
@@ -195,49 +202,6 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
         return RedirectToAdmin();
     }
 
-    public async Task<IActionResult> OnPostCheckInTicketAsync(CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(CheckInCode))
-        {
-            TempData["CheckInError"] = "Vui lòng nhập hoặc quét mã vé điện tử (VD: TK-8F3K2A9P4M).";
-            return RedirectToAdmin();
-        }
-
-        var result = await apiClient.CheckInAdminTicketAsync(CheckInCode.Trim(), ct);
-        var authRedirect = await AuthSessionHelper.HandleAuthFailureAsync(this, result.StatusCode, Url.Page("/Admin/Index"), handleForbidden: true);
-        if (authRedirect is not null) return authRedirect;
-
-        if (!result.IsSuccess || result.Data is null)
-        {
-            TempData["CheckInError"] = result.ErrorMessage ?? "Soát vé thất bại.";
-            TempData["ErrorMessage"] = result.ErrorMessage ?? "Soát vé thất bại.";
-            return RedirectToAdmin();
-        }
-
-        var data = result.Data;
-        var vnTime = data.CheckedInAt.ToOffset(TimeSpan.FromHours(7));
-        var msg = $"HỢP LỆ · Vé #{data.TicketIndex}/{data.TotalQuantityInBooking} ({data.TicketCode}) · Khách: {data.AttendeeName} ({data.AttendeeEmail}) · Sự kiện: {data.EventTitle} · Soát lúc {vnTime:HH:mm:ss dd/MM/yyyy}.";
-        TempData["CheckInSuccess"] = msg;
-        TempData["SuccessMessage"] = data.Message;
-        return RedirectToAdmin();
-    }
-
-    public async Task<IActionResult> OnPostResolveRefundAsync(Guid id, string? resolvedNote, CancellationToken ct)
-    {
-        var result = await apiClient.ResolveAdminRefundAsync(id, resolvedNote, ct);
-        var authRedirect = await AuthSessionHelper.HandleAuthFailureAsync(this, result.StatusCode, Url.Page("/Admin/Index"), handleForbidden: true);
-        if (authRedirect is not null) return authRedirect;
-
-        if (!result.IsSuccess || result.Data is null)
-        {
-            TempData["ErrorMessage"] = result.ErrorMessage ?? "Không thể xác nhận hoàn tiền cho đơn này.";
-            return RedirectToAdmin();
-        }
-
-        TempData["SuccessMessage"] = $"Đã xác nhận đối soát/hoàn tiền xong cho đơn {UiFormatters.ShortId(id.ToString(), 8)}.";
-        return RedirectToAdmin();
-    }
-
     public async Task<IActionResult> OnGetExportCsvAsync(
         string? bookingStatus,
         Guid? bookingEventId,
@@ -273,7 +237,10 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
         EventSearch,
         BookingStatus,
         BookingEventId,
-        BookingSearch
+        BookingSearch,
+        WalletUserId,
+        WalletTxType,
+        WalletSearch
     });
 
     private async Task<HttpStatusCode?> LoadAdminDataAsync(CancellationToken ct)
@@ -290,9 +257,15 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
             take: 200,
             ct: ct);
         var usersTask = apiClient.GetAdminUsersAsync(ct);
-        var issuesTask = apiClient.GetAdminPaymentIssuesAsync(ct);
+        var walletsTask = apiClient.GetAdminWalletsAsync(ct: ct);
+        var walletTxTask = apiClient.GetAdminWalletTransactionsAsync(
+            userId: WalletUserId,
+            type: WalletTxType,
+            search: WalletSearch,
+            take: 150,
+            ct: ct);
 
-        await Task.WhenAll(dashTask, eventsTask, allEventsTask, bookingsTask, usersTask, issuesTask);
+        await Task.WhenAll(dashTask, eventsTask, allEventsTask, bookingsTask, usersTask, walletsTask, walletTxTask);
 
         var authFailure = new[]
             {
@@ -300,7 +273,8 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
                 eventsTask.Result.StatusCode,
                 bookingsTask.Result.StatusCode,
                 usersTask.Result.StatusCode,
-                issuesTask.Result.StatusCode
+                walletsTask.Result.StatusCode,
+                walletTxTask.Result.StatusCode
             }
             .FirstOrDefault(s => s is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden);
 
@@ -350,9 +324,14 @@ public class IndexModel(TicketApiClient apiClient) : PageModel
             ConnectionWarning ??= usersTask.Result.ErrorMessage;
         }
 
-        if (issuesTask.Result.IsSuccess && issuesTask.Result.Data is not null)
+        if (walletsTask.Result.IsSuccess && walletsTask.Result.Data is not null)
         {
-            PaymentIssues = issuesTask.Result.Data;
+            Wallets = walletsTask.Result.Data;
+        }
+
+        if (walletTxTask.Result.IsSuccess && walletTxTask.Result.Data is not null)
+        {
+            WalletTransactions = walletTxTask.Result.Data;
         }
 
         return null;

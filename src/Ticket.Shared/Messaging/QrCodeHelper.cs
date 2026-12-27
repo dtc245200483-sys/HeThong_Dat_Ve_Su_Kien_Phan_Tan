@@ -9,8 +9,8 @@ public static class QrCodeHelper
 {
     private const string SafeAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
-    public static string GeneratePaymentCode() =>
-        "TN" + GenerateRandomChars(6);
+    public static string GenerateTopUpCode() =>
+        "NAP" + GenerateRandomChars(6);
 
     public static string GenerateTicketCode() =>
         "TK-" + GenerateRandomChars(10);
@@ -24,8 +24,8 @@ public static class QrCodeHelper
         decimal amount,
         string transferContent)
     {
-        var cleanBin = string.IsNullOrWhiteSpace(bankBin) ? "970422" : bankBin.Trim();
-        var cleanAcc = string.IsNullOrWhiteSpace(accountNumber) ? "08889992026" : accountNumber.Trim();
+        var cleanBin = string.IsNullOrWhiteSpace(bankBin) ? "970415" : bankBin.Trim();
+        var cleanAcc = string.IsNullOrWhiteSpace(accountNumber) ? "106882793586" : accountNumber.Trim();
         var cleanContent = string.IsNullOrWhiteSpace(transferContent)
             ? "TICKNODE"
             : new string(transferContent.Trim().Where(char.IsLetterOrDigit).Take(25).ToArray());

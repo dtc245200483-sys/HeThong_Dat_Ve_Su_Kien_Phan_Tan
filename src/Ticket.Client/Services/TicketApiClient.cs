@@ -186,47 +186,6 @@ public class TicketApiClient(
         }
     }
 
-    public async Task<ApiResult<PaymentProcessResponse>> MockPayBookingAsync(
-        Guid id,
-        MockPaymentRequest? request = null,
-        CancellationToken ct = default)
-    {
-        try
-        {
-            using var response = await httpClient.PostAsJsonAsync(
-                $"bookings/{id}/mock-pay",
-                request ?? new MockPaymentRequest(),
-                ct);
-            return await ReadResponseAsync<PaymentProcessResponse>(response, ct);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
-        {
-            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for mock-pay booking {BookingId}.", ApiBaseUrl, id);
-            return ApiResult<PaymentProcessResponse>.Fail(
-                $"Không kết nối được tới Ticket API ({ApiBaseUrl}). Hãy đảm bảo Ticket.Api đang chạy.");
-        }
-    }
-
-    public async Task<ApiResult<BookingDetailDto>> SubmitBookingRefundInfoAsync(
-        Guid id,
-        SubmitRefundInfoRequest request,
-        CancellationToken ct = default)
-    {
-        try
-        {
-            using var response = await httpClient.PostAsJsonAsync(
-                $"bookings/{id}/refund-info",
-                request,
-                ct);
-            return await ReadResponseAsync<BookingDetailDto>(response, ct);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
-        {
-            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for refund-info booking {BookingId}.", ApiBaseUrl, id);
-            return ApiResult<BookingDetailDto>.Fail($"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
-        }
-    }
-
     public async Task<ApiResult<DismissBookingsResponse>> DismissBookingAsync(Guid id, CancellationToken ct = default)
     {
         try
@@ -252,48 +211,6 @@ public class TicketApiClient(
         {
             logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for dismiss-completed bookings.", ApiBaseUrl);
             return ApiResult<DismissBookingsResponse>.Fail($"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
-        }
-    }
-
-    public Task<ApiResult<List<BookingDetailDto>>> GetAdminPaymentIssuesAsync(CancellationToken ct = default) =>
-        SendGetAsync<List<BookingDetailDto>>("admin/payments/issues", ct);
-
-    public async Task<ApiResult<BookingDetailDto>> ResolveAdminRefundAsync(
-        Guid bookingId,
-        string? note = null,
-        CancellationToken ct = default)
-    {
-        try
-        {
-            using var response = await httpClient.PostAsJsonAsync(
-                $"admin/bookings/{bookingId}/resolve-refund",
-                new ResolveRefundRequest(note),
-                ct);
-            return await ReadResponseAsync<BookingDetailDto>(response, ct);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
-        {
-            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for resolve-refund {BookingId}.", ApiBaseUrl, bookingId);
-            return ApiResult<BookingDetailDto>.Fail($"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
-        }
-    }
-
-    public async Task<ApiResult<CheckInTicketResponse>> CheckInAdminTicketAsync(
-        string ticketCode,
-        CancellationToken ct = default)
-    {
-        try
-        {
-            using var response = await httpClient.PostAsJsonAsync(
-                "admin/tickets/check-in",
-                new CheckInTicketRequest(ticketCode),
-                ct);
-            return await ReadResponseAsync<CheckInTicketResponse>(response, ct);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
-        {
-            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for ticket check-in.", ApiBaseUrl);
-            return ApiResult<CheckInTicketResponse>.Fail($"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
         }
     }
 
@@ -341,6 +258,68 @@ public class TicketApiClient(
             ? $"system/audit-logs?take={take}"
             : $"system/audit-logs?action={Uri.EscapeDataString(action.Trim())}&take={take}";
         return SendGetAsync<List<AuditLogDto>>(path, ct);
+    }
+
+    public Task<ApiResult<WalletOverviewDto>> GetMyWalletAsync(CancellationToken ct = default) =>
+        SendGetAsync<WalletOverviewDto>("wallet", ct);
+
+    public Task<ApiResult<WalletTopUpDto>> CreateWalletTopUpAsync(decimal amount, CancellationToken ct = default) =>
+        SendPostAsync<CreateTopUpRequest, WalletTopUpDto>("wallet/top-ups", new CreateTopUpRequest(amount), ct);
+
+    public async Task<ApiResult<SimulateTopUpResponse>> SimulateWalletTopUpAsync(Guid topUpId, CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await httpClient.PostAsync($"wallet/top-ups/{topUpId}/simulate", null, ct);
+            return await ReadResponseAsync<SimulateTopUpResponse>(response, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for simulate top-up.", ApiBaseUrl);
+            return ApiResult<SimulateTopUpResponse>.Fail($"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
+        }
+    }
+
+    public async Task<ApiResult<WalletTopUpDto>> CancelWalletTopUpAsync(Guid topUpId, CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await httpClient.PostAsync($"wallet/top-ups/{topUpId}/cancel", null, ct);
+            return await ReadResponseAsync<WalletTopUpDto>(response, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not reach Ticket.Api at {BaseUrl} for cancel top-up.", ApiBaseUrl);
+            return ApiResult<WalletTopUpDto>.Fail($"Không kết nối được tới Ticket API ({ApiBaseUrl}).");
+        }
+    }
+
+    public Task<ApiResult<List<AdminWalletUserDto>>> GetAdminWalletsAsync(
+        string? search = null,
+        CancellationToken ct = default)
+    {
+        var path = string.IsNullOrWhiteSpace(search)
+            ? "admin/wallets"
+            : $"admin/wallets?search={Uri.EscapeDataString(search.Trim())}";
+        return SendGetAsync<List<AdminWalletUserDto>>(path, ct);
+    }
+
+    public Task<ApiResult<List<WalletTransactionDto>>> GetAdminWalletTransactionsAsync(
+        Guid? userId = null,
+        string? type = null,
+        string? search = null,
+        int take = 150,
+        CancellationToken ct = default)
+    {
+        var query = new List<string> { $"take={Math.Clamp(take, 1, 500)}" };
+        if (userId.HasValue && userId.Value != Guid.Empty)
+            query.Add($"userId={userId.Value}");
+        if (!string.IsNullOrWhiteSpace(type))
+            query.Add($"type={Uri.EscapeDataString(type.Trim())}");
+        if (!string.IsNullOrWhiteSpace(search))
+            query.Add($"search={Uri.EscapeDataString(search.Trim())}");
+
+        return SendGetAsync<List<WalletTransactionDto>>($"admin/wallet-transactions?{string.Join("&", query)}", ct);
     }
 
     public async Task<ApiResult<OutboxRetryResponse>> RetryFailedOutboxAsync(CancellationToken ct = default)
